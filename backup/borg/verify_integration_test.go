@@ -212,7 +212,7 @@ func TestVanishedVerificationAgainstBorgImage(t *testing.T) {
 			defer vcancel()
 			got, err := a.verifyVanished(committedName(t, repo, sc.name, created))
 			if err != nil {
-				t.Fatalf("verifyVanishedWith: %v", err)
+				t.Fatalf("verifyVanished: %v", err)
 			}
 			if got.missing != sc.wantMissing {
 				t.Fatalf("Received %d missing (sample %q), wanted %d", got.missing, got.sample, sc.wantMissing)

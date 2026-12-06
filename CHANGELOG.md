@@ -4,11 +4,11 @@
 
 Patch release. **No migrations.**
 
-- [FIX] Scheduled backups of a volume an application is writing to no longer fail with
+- [FIX] Backups of a volume an application is writing to no longer fail with
   `BackupFileNotFoundError` when a file is deleted during the backup. The check added in v3.5.0
-  looked for the archive under its unexpanded `auto-{utcnow}` name, could not find it, and
-  failed the backup even though borg had written a complete archive. Manually named backups
-  were not affected.
+  looked the archive up by its unexpanded `{utcnow}` name template, which borg expanded again
+  to a later time, so it could not find the archive and failed the backup even though borg had
+  written a complete one. Scheduled and manual backups were both affected.
 
 ## v3.7.0
 

@@ -171,9 +171,9 @@ type verifyResult struct {
 // verifyVanished runs the verification against the archive borg just committed, named
 // as borg reported it in create's --json payload.
 //
-// Never a.archivePath(): a scheduled backup's name is a borg placeholder template
-// ("auto-{utcnow}"), and borg expands it again on every command, so listing it after the
-// create names an archive a few seconds later that does not exist.
+// Never a.archivePath(): every backup's name is a borg placeholder template ("auto-{utcnow}",
+// "manual-m-{utcnow}", see resolveArchiveName), and borg expands it again on every command,
+// so listing it after the create names an archive a few seconds later that does not exist.
 func (a *Archive) verifyVanished(committedName string) (verifyResult, error) {
 	if committedName == "" {
 		return verifyResult{}, errors.New("borg create reported no archive name")
