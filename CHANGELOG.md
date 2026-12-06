@@ -7,8 +7,9 @@ Patch release. **No migrations.**
 - [SECURITY] Backup archive names and restore paths are now shell-quoted in the borg commands
   the agent runs in the backup container. Names come from the controller and were previously
   passed to the shell as-is; upgrading is recommended.
-- [FIX] Two backups of the same volume started within the same second no longer fail with
-  `Archive.AlreadyExists`; the second gets a numeric suffix, as already intended.
+- [FIX] A backup whose generated name matches an existing archive (two backups of a volume
+  named in the same second) no longer fails with `Archive.AlreadyExists`; it gets a numeric
+  suffix, as already intended.
 - [FIX] Backups of a volume an application is writing to no longer fail with
   `BackupFileNotFoundError` when a file is deleted during the backup. The check added in v3.5.0
   looked the archive up by its unexpanded `{utcnow}` name template, which borg expanded again
