@@ -660,8 +660,8 @@ const (
 )
 
 // The other warning-tier source, from the same image: an extract given an include path
-// that matched nothing exits 1 and names the pattern. It is the only extract warning that
-// is reachable solely through filePaths.
+// that matched nothing exits 1 and names the pattern. The agent no longer passes include
+// paths, so it cannot occur today; it stays as a measured warning-tier record.
 const includeNeverMatchedRecord = `{"type": "log_message", "time": 1785772537.663821, "message": "Include pattern 'nosuchpath' never matched.", "levelname": "WARNING", "name": "borg.archiver", "msgid": "IncludePatternNeverMatchedWarning"}`
 
 // The rc 0 records. container.go exports BORG_RELOCATED_REPO_ACCESS_IS_OK=yes on every
@@ -692,7 +692,7 @@ var (
 // measured partial restore printed nothing at all and reported "borg extract exited 1: no
 // diagnostic output".
 func TestExtractCommand(t *testing.T) {
-	cmd := strings.Join(extractCommand("::auto-1", nil, "120"), " ")
+	cmd := strings.Join(extractCommand("::auto-1", "120"), " ")
 
 	want := "cd /mnt/data && borg --log-json --lock-wait 120 extract --numeric-ids ::auto-1"
 	if cmd != want {
@@ -704,22 +704,14 @@ func TestExtractCommand(t *testing.T) {
 
 	// The lock wait is whatever the caller resolved, not a literal in here: Restore reads
 	// lockWait("restore") and passes it in, so viper is not needed to test the flag set.
-	if got := strings.Join(extractCommand("::auto-1", nil, "7"), " "); !strings.Contains(got, "--lock-wait 7 ") {
+	if got := strings.Join(extractCommand("::auto-1", "7"), " "); !strings.Contains(got, "--lock-wait 7 ") {
 		t.Errorf("Received %q, wanted the lock wait passed in", got)
 	}
 
-	// An empty slice must be indistinguishable from nil — the orchestration refuses
-	// file_paths, so this is the shape every real call has.
-	if got := strings.Join(extractCommand("::auto-1", []string{}, "120"), " "); got != want {
-		t.Errorf("Received %q for an empty filePaths, wanted %q", got, want)
-	}
-
-	// Include paths follow the archive, and in the order given: borg reads the first
-	// positional as ARCHIVE, so a path that precedes it is taken for the archive name —
-	// measured as `borg extract: error: argument ARCHIVE: "dir1": No archive specified`.
-	withPaths := strings.Join(extractCommand("::auto-1", []string{"dir1", "b.txt"}, "120"), " ")
-	if withPaths != want+" 'dir1' 'b.txt'" {
-		t.Errorf("Received %q, wanted the archive path before the include paths", withPaths)
+	// Nothing follows the archive: there is no named-path restore, so no include path —
+	// and no caller-supplied string that borg could read as an option — can reach borg.
+	if !strings.HasSuffix(cmd, " ::auto-1") {
+		t.Errorf("Received %q, wanted the archive as the last argument", cmd)
 	}
 }
 
@@ -1006,8 +998,8 @@ func TestArchivePathIsQuoted(t *testing.T) {
 	if got, want := a.archivePath(), "'::x;id'"; got != want {
 		t.Fatalf("Received %q, wanted %q", got, want)
 	}
-	if got := strings.Join(extractCommand(a.archivePath(), []string{"a;b"}, "1"), " "); !strings.HasSuffix(got, " '::x;id' 'a;b'") {
-		t.Errorf("Received %q, wanted the archive and the include path quoted", got)
+	if got := strings.Join(extractCommand(a.archivePath(), "1"), " "); !strings.HasSuffix(got, " '::x;id'") {
+		t.Errorf("Received %q, wanted the archive quoted", got)
 	}
 	if got := strings.Join(createCommand(a.archivePath(), "lz4", "1"), " "); !strings.Contains(got, " '::x;id' .") {
 		t.Errorf("Received %q, wanted the archive quoted", got)

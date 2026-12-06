@@ -501,14 +501,11 @@ func decodeArchiveMessage(response string) (ArchiveMessage, bool) {
 //
 // A pure function of its inputs, so its flag set is testable without docker or viper;
 // Restore reads the configuration and passes it in.
-func extractCommand(archivePath string, filePaths []string, lockWaitSecs string) []string {
+func extractCommand(archivePath string, lockWaitSecs string) []string {
 	cmd := []string{"cd /mnt/data && borg --log-json"}
 	cmd = append(cmd, "--lock-wait "+lockWaitSecs)
 	cmd = append(cmd, "extract --numeric-ids")
 	cmd = append(cmd, archivePath)
-	for _, p := range filePaths {
-		cmd = append(cmd, shellQuote(p))
-	}
 	return cmd
 }
 
@@ -640,8 +637,7 @@ func extractFailure(res ExecResult, records []LogMessage) *LogMessage {
 	return res.Failure
 }
 
-// Restore extracts an archive over /mnt/data, restoring the whole of it unless
-// filePaths names specific files to pick out (DEPRECATED).
+// Restore extracts the whole archive over /mnt/data.
 //
 // It returns borg's log records and, second, the reason the restore failed — records
 // first, failure second, the shape Archive.Delete already uses. A non-nil second value
@@ -651,11 +647,10 @@ func extractFailure(res ExecResult, records []LogMessage) *LogMessage {
 // recognise, because borg's extract warnings mean either that a file was not written or
 // that an include path matched nothing, and both leave /mnt/data short of the archive.
 //
-// filePaths is no longer reached in practice: restore.Restore refuses a request carrying
-// file_paths before anything is moved, because the snapshot hook empties the whole of
-// /mnt/data and a named-path extract then puts back only what was named. The parameter
-// stays here because the borg-level capability is real and tested; refusing it is a
-// policy, and it belongs to the orchestration that owns the snapshot.
+// There is no named-path restore. It used to take a list of include paths, but the
+// snapshot hook empties the whole of /mnt/data first, so a named-path extract destroyed
+// everything it did not name; restore.Restore refuses a request carrying file_paths
+// before anything is moved, and the borg-level capability was removed with it.
 //
 // It does NOT move the volume's existing contents aside, and it does not roll anything
 // back: the restore hooks own the snapshot and its rollback, in one place each.
@@ -676,12 +671,12 @@ func extractFailure(res ExecResult, records []LogMessage) *LogMessage {
 // docker-fault path, so a borg failure — the path that actually fires — rolled back
 // nothing at all. Every failure now returns non-nil to one caller, restore.Restore,
 // which calls rollbackRestore for all of them.
-func (a *Archive) Restore(filePaths []string) ([]LogMessage, *LogMessage) {
+func (a *Archive) Restore() ([]LogMessage, *LogMessage) {
 	if reflect.ValueOf(a.Repository.Container).IsNil() {
 		return nil, &LogMessage{Message: "Missing backup container"}
 	}
 
-	res := a.Repository.RunBorg("borg extract", extractCommand(a.archivePath(), filePaths, lockWait("restore")))
+	res := a.Repository.RunBorg("borg extract", extractCommand(a.archivePath(), lockWait("restore")))
 
 	borgLogger().Debug("Restore Response", "output", res.Response)
 

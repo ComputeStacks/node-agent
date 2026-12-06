@@ -139,9 +139,9 @@ func Restore(ctx context.Context, st *store.Store, task store.Task, projectEvent
 	// everything that was not named still inside it. Failing loudly before the move is the
 	// only outcome here that keeps the volume.
 	//
-	// The borg layer keeps the capability and its tests (borg.Archive.Restore still takes
-	// filePaths); refusing it is a policy, and it belongs to the orchestration that owns
-	// the snapshot.
+	// The borg layer no longer has a named-path extract at all; this refusal stays so a
+	// request that still carries file_paths fails loudly instead of silently becoming a
+	// whole-volume restore.
 	if len(params.FilePaths) > 0 && !strategyIgnoresFilePaths(vol.Strategy) {
 		backupLogger().Warn("Restore failed: file_paths is not supported", "volume", task.Volume, "source_volume", params.SourceVolume, "strategy", vol.Strategy, "file_paths", len(params.FilePaths))
 		projectEvent.EventLog.Status = "failed"
@@ -307,9 +307,9 @@ func Restore(ctx context.Context, st *store.Store, task store.Task, projectEvent
 		}
 	} else {
 		backupLogger().Info("Restoring volume", "source_volume", vol.Name, "volume", destVol.Name, "archive", archive.Name)
-		// nil, never params.FilePaths: a request carrying file_paths was refused above,
-		// before the snapshot was taken, so the whole archive is the only restore there is.
-		records, restoreErr := archive.Restore(nil)
+		// A request carrying file_paths was refused above, before the snapshot was taken,
+		// so the whole archive is the only restore there is.
+		records, restoreErr := archive.Restore()
 		if restoreErr != nil {
 			reason := borgFailure(restoreErr)
 			projectEvent.PostEventUpdate("agent-6dfe4e7b471fdd4c", reason)
