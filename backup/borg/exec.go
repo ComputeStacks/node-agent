@@ -214,7 +214,7 @@ func (r *Repository) run(label string, borgJSON bool, logging failureLogging, cm
 // This function has no warning tier, and that is a statement about layering rather than
 // about borg: exit borgWarningExit means different things per command, so only the caller
 // can rule on it. `borg delete` exiting 1 found no archive and deleted nothing; `borg
-// extract` exiting 1 matched no include path and restored nothing. Both must fail.
+// extract` exiting 1 left a file unwritten. Both must fail.
 // `borg create` exiting 1 may have written a perfectly good archive — Archive.Create is
 // the only caller that downgrades it, and only via wroteCompleteArchive.
 //

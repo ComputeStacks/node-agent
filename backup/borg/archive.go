@@ -486,7 +486,8 @@ func decodeArchiveMessage(response string) (ArchiveMessage, bool) {
 //     emitted {"msgid":"BackupOSError","message":"big.bin: write: [Errno 28] No space left
 //     on device","levelname":"WARNING"} — the one record naming the file and the errno;
 //   - an unmatched include path exited 1 and printed nothing with --error, versus
-//     IncludePatternNeverMatchedWarning naming the pattern without it;
+//     IncludePatternNeverMatchedWarning naming the pattern without it (measured while
+//     restores still passed include paths; they no longer do);
 //   - the out-of-space run that escalates to rc 2 emits the same BackupOSError WARNING
 //     beside a top-level ERROR whose entire message is "Local Exception", so even at the
 //     error tier the WARNING is the only useful record (see extractFailure).
@@ -644,8 +645,8 @@ func extractFailure(res ExecResult, records []LogMessage) *LogMessage {
 // means the restore failed; the records are the per-file detail either way, and on a
 // successful extract they are informational (see extractRecords for what rc 0 can still
 // log). EVERY non-zero exit is a failure: unlike create there is no benign tier to
-// recognise, because borg's extract warnings mean either that a file was not written or
-// that an include path matched nothing, and both leave /mnt/data short of the archive.
+// recognise, because borg's extract warnings mean a file was not written, which leaves
+// /mnt/data short of the archive.
 //
 // There is no named-path restore. It used to take a list of include paths, but the
 // snapshot hook empties the whole of /mnt/data first, so a named-path extract destroyed

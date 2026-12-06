@@ -142,8 +142,8 @@ func preRestoreMysql(vol *types.Volume, event *progress, repo *borg.Repository) 
 // moves at all, the postcondition decides whether an empty datadir can be reported as a
 // successful restore.
 //
-// None of these shapes is theoretical. restore.go overrides filePaths from a
-// `switch vol.Strategy` on the SOURCE volume while every hook here is handed &destVol,
+// None of these shapes is theoretical. restore.go judges file_paths by the SOURCE volume's
+// strategy (strategyIgnoresFilePaths) while every hook here is handed &destVol,
 // so an ordinary application volume cloned into a mysql-strategy destination runs this
 // promote over content that never had a dump directory in it.
 //
