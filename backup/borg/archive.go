@@ -133,7 +133,7 @@ func (a *Archive) Create() (ArchiveMessage, *LogMessage) {
 		// cannot say whether a vanished path was a delete or a renamed directory; the
 		// archive and the volume can. See verify.go for what this proves and what it does
 		// not.
-		verdict, verifyErr := a.verifyVanished()
+		verdict, verifyErr := a.verifyVanished(borgResponse.Archive.Name)
 		if verifyErr != nil {
 			// Fail closed: no verdict is not a pass. The task reports borg's own record,
 			// exactly as it would have without the verification.

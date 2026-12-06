@@ -26,7 +26,10 @@ type Archive struct {
 // Response structures from borg.
 type ArchiveMessage struct {
 	Archive struct {
-		ID       string      `json:"id"`
+		ID string `json:"id"`
+		// Name is the archive name as borg committed it, with placeholders such as
+		// {utcnow} expanded. Archive.Name may still hold the unexpanded template.
+		Name     string      `json:"name"`
 		Duration float64     `json:"duration"`
 		Start    BTimeFormat `json:"start"`
 		End      BTimeFormat `json:"end"`

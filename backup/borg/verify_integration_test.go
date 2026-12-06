@@ -172,8 +172,11 @@ func TestVanishedVerificationAgainstBorgImage(t *testing.T) {
 				t.Fatalf("watcher did not start: %q", lines.Text())
 			}
 
-			a := &Archive{Name: sc.name, Repository: repo}
-			_, createErr := a.Create()
+			// A placeholder template, as scheduled backups use ("auto-{utcnow}"), with
+			// microseconds so a re-expansion can never land on the same name: the
+			// verification must list the archive borg committed, not re-expand this.
+			a := &Archive{Name: sc.name + "-{utcnow:%Y-%m-%dT%H:%M:%S.%f}", Repository: repo}
+			created, createErr := a.Create()
 
 			mutated := lines.Scan() && lines.Text() == "mutated"
 			_ = watcher.Wait()
@@ -207,7 +210,7 @@ func TestVanishedVerificationAgainstBorgImage(t *testing.T) {
 			// The same verdict, read directly: the count and the first path.
 			vctx, vcancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer vcancel()
-			got, err := verifyVanishedWith(vctx, container.ExecStream, a.archivePath())
+			got, err := a.verifyVanished(committedName(t, repo, sc.name, created))
 			if err != nil {
 				t.Fatalf("verifyVanishedWith: %v", err)
 			}
@@ -222,7 +225,7 @@ func TestVanishedVerificationAgainstBorgImage(t *testing.T) {
 				// The fixture's odd names reached the comparison the way borg renders them:
 				// a PASS above already means they matched, and this pins the rendering itself.
 				var archive map[string]struct{}
-				if err := runListing(vctx, container.ExecStream, "borg list", archiveListingCommand(a.archivePath()), func(r io.Reader) error {
+				if err := runListing(vctx, container.ExecStream, "borg list", archiveListingCommand("::"+committedName(t, repo, sc.name, created)), func(r io.Reader) error {
 					var perr error
 					archive, perr = parseArchiveListing(r)
 					return perr
@@ -255,4 +258,25 @@ func TestVanishedVerificationAgainstBorgImage(t *testing.T) {
 		}
 		t.Logf("error as expected: %v", err)
 	})
+}
+
+// committedName is the name borg gave the scenario's archive. A verified success reports
+// it in Create's payload; a failed verification returns no payload, so it is looked up in
+// the repository by the scenario's prefix instead.
+func committedName(t *testing.T, repo *Repository, scenario string, created ArchiveMessage) string {
+	t.Helper()
+	if created.Archive.Name != "" {
+		return created.Archive.Name
+	}
+	contents, failure := repo.Contents()
+	if failure != nil {
+		t.Fatalf("borg list: (%s) %s", failure.MsgID, failure.Message)
+	}
+	for _, archive := range contents.Archives {
+		if strings.HasPrefix(archive.Name, scenario+"-") {
+			return archive.Name
+		}
+	}
+	t.Fatalf("no archive named %s-* in the repository", scenario)
+	return ""
 }

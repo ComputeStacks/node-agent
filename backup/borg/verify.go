@@ -168,11 +168,19 @@ type verifyResult struct {
 	sample  []string
 }
 
-// verifyVanished runs the verification against this archive in its backup container.
-func (a *Archive) verifyVanished() (verifyResult, error) {
+// verifyVanished runs the verification against the archive borg just committed, named
+// as borg reported it in create's --json payload.
+//
+// Never a.archivePath(): a scheduled backup's name is a borg placeholder template
+// ("auto-{utcnow}"), and borg expands it again on every command, so listing it after the
+// create names an archive a few seconds later that does not exist.
+func (a *Archive) verifyVanished(committedName string) (verifyResult, error) {
+	if committedName == "" {
+		return verifyResult{}, errors.New("borg create reported no archive name")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), verifyTimeout)
 	defer cancel()
-	return verifyVanishedWith(ctx, a.Repository.Container.ExecStream, a.archivePath())
+	return verifyVanishedWith(ctx, a.Repository.Container.ExecStream, "::"+committedName)
 }
 
 // verifyVanishedWith is the verification with its exec injected. Any error means no

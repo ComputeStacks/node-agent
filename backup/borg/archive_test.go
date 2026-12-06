@@ -171,6 +171,11 @@ func TestDecodeArchiveMessageKeepsThePayloadWhole(t *testing.T) {
 	if msg.Archive.Duration != 0.006694 {
 		t.Errorf("Received duration %v, wanted 0.006694", msg.Archive.Duration)
 	}
+	// The vanished-path verification lists the archive by this name, so it must be the
+	// name borg committed, not the placeholder template the agent passed in.
+	if msg.Archive.Name != "manual-1" {
+		t.Errorf("Received name %q, wanted %q", msg.Archive.Name, "manual-1")
+	}
 }
 
 // TestWroteCompleteArchive is the false-green guard. A `borg create` that exited non-zero
