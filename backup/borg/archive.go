@@ -506,7 +506,9 @@ func extractCommand(archivePath string, filePaths []string, lockWaitSecs string)
 	cmd = append(cmd, "--lock-wait "+lockWaitSecs)
 	cmd = append(cmd, "extract --numeric-ids")
 	cmd = append(cmd, archivePath)
-	cmd = append(cmd, filePaths...)
+	for _, p := range filePaths {
+		cmd = append(cmd, shellQuote(p))
+	}
 	return cmd
 }
 
@@ -818,7 +820,11 @@ func (a *Archive) generateName() *LogMessage {
 	if contentsErr != nil {
 		return contentsErr
 	}
-	rand.New(rand.NewSource(time.Now().UnixNano()))
+	// Expand {utcnow} here rather than leaving it to borg, so the collision check below
+	// compares the name borg will actually commit. Left to borg, the template never
+	// matched an existing name, and two backups in the same second failed with
+	// Archive.AlreadyExists instead of getting a suffix.
+	a.Name = expandUTCNow(a.Name, archiveClock())
 	randNum := rand.Intn(10000-10) + 10
 	for _, i := range contents.Archives {
 		if i.Name == a.Name {
@@ -832,7 +838,36 @@ func (a *Archive) generateName() *LogMessage {
 	return nil
 }
 
+// utcNowPlaceholder is borg's {utcnow} placeholder, in the form resolveArchiveName uses.
+// borgUTCNowLayout is borg's default rendering of it, so a name expanded here is the
+// name borg would have committed.
+const (
+	utcNowPlaceholder = "{utcnow}"
+	borgUTCNowLayout  = "2006-01-02T15:04:05"
+)
+
+// archiveClock is the time generateName expands {utcnow} with; a variable so a test can
+// pin two creates to the same second.
+var archiveClock = time.Now
+
+// expandUTCNow replaces every {utcnow} in name with now in UTC, as borg would.
+func expandUTCNow(name string, now time.Time) string {
+	return strings.ReplaceAll(name, utcNowPlaceholder, now.UTC().Format(borgUTCNowLayout))
+}
+
+// archivePath is the archive argument for a borg command line, shell-quoted.
+//
+// Every borg command here runs through `sh -c` as one joined string, and the archive
+// name comes from the controller (a customer-chosen backup name, or one decoded from a
+// URL), so it must never reach the shell unquoted. Quoting changes nothing borg sees:
+// borg still receives "::<name>", placeholders included.
 func (a *Archive) archivePath() string {
-	return "::" + a.Name
-	//return a.Repository.repoPath() + "::" + a.Name
+	return shellQuote("::" + a.Name)
+}
+
+// shellQuote renders s as a single POSIX shell word that the shell passes through
+// literally: wrapped in single quotes, with each embedded single quote closed, escaped
+// and reopened.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

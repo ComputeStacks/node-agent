@@ -258,6 +258,67 @@ func TestVanishedVerificationAgainstBorgImage(t *testing.T) {
 		}
 		t.Logf("error as expected: %v", err)
 	})
+
+	// A controller-supplied name full of shell syntax goes through create, info, export
+	// and delete as a literal archive name, and runs nothing. The canary lives in the
+	// container, where an injected command would have run.
+	t.Run("hostile archive name is literal", func(t *testing.T) {
+		// borg refuses "/" in an archive name, so the canary is a relative path; it would
+		// land in whichever directory the injected command ran in.
+		const canary = "pwned"
+		docker(time.Minute, "exec", ctr, "sh", "-c", "find / -xdev -name "+canary+" -delete; find /mnt/data -mindepth 1 -delete; echo hi > /mnt/data/f")
+		hostile := "h;touch " + canary + ";#`touch " + canary + "`$(touch " + canary + ")'q' && touch " + canary
+
+		a := &Archive{Name: hostile, Repository: repo}
+		created, createErr := a.Create()
+		if createErr != nil {
+			t.Fatalf("Create: (%s) %s", createErr.MsgID, createErr.Message)
+		}
+		if created.Archive.Name != hostile {
+			t.Fatalf("borg committed %q, wanted the literal %q", created.Archive.Name, hostile)
+		}
+		found := &Archive{Name: hostile, Repository: repo}
+		if _, infoErr := found.Info(); infoErr != nil {
+			t.Fatalf("Info: (%s) %s", infoErr.MsgID, infoErr.Message)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if exportErr := found.ExportTar(ctx, io.Discard); exportErr != nil {
+			t.Fatalf("ExportTar: (%s) %s", exportErr.MsgID, exportErr.Message)
+		}
+		if _, deleteErr := found.Delete(); deleteErr != nil {
+			t.Fatalf("Delete: (%s) %s", deleteErr.MsgID, deleteErr.Message)
+		}
+		if found := docker(time.Minute, "exec", ctr, "find", "/", "-xdev", "-name", canary); found != "" {
+			t.Fatalf("an injected command ran in the backup container: %q", found)
+		}
+	})
+
+	// Two backups with the same {utcnow} template in the same second: generateName now
+	// sees the collision and suffixes the second, instead of borg refusing it with
+	// Archive.AlreadyExists. The clock is pinned, since a real create takes over a second.
+	t.Run("same-second template collision is suffixed", func(t *testing.T) {
+		docker(time.Minute, "exec", ctr, "sh", "-c", "find /mnt/data -mindepth 1 -delete; echo hi > /mnt/data/f")
+		pinned := time.Date(2026, 12, 6, 20, 12, 33, 0, time.UTC)
+		previous := archiveClock
+		archiveClock = func() time.Time { return pinned }
+		t.Cleanup(func() { archiveClock = previous })
+		var names []string
+		for range 2 {
+			a := &Archive{Name: "dup-{utcnow}", Repository: repo}
+			created, err := a.Create()
+			if err != nil {
+				t.Fatalf("Create: (%s) %s", err.MsgID, err.Message)
+			}
+			names = append(names, created.Archive.Name)
+		}
+		if names[0] != "dup-2026-12-06T20:12:33" {
+			t.Fatalf("Received %q first, wanted dup-2026-12-06T20:12:33", names[0])
+		}
+		if names[0] == names[1] || !strings.HasPrefix(names[1], names[0]+"-") {
+			t.Fatalf("Received %q then %q, wanted the second suffixed", names[0], names[1])
+		}
+	})
 }
 
 // committedName is the name borg gave the scenario's archive. A verified success reports

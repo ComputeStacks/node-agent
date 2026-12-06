@@ -2,8 +2,11 @@ package borg
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // generateName's failure paths that do not need a container: a nil repository, and a
@@ -715,7 +718,7 @@ func TestExtractCommand(t *testing.T) {
 	// positional as ARCHIVE, so a path that precedes it is taken for the archive name —
 	// measured as `borg extract: error: argument ARCHIVE: "dir1": No archive specified`.
 	withPaths := strings.Join(extractCommand("::auto-1", []string{"dir1", "b.txt"}, "120"), " ")
-	if withPaths != want+" dir1 b.txt" {
+	if withPaths != want+" 'dir1' 'b.txt'" {
 		t.Errorf("Received %q, wanted the archive path before the include paths", withPaths)
 	}
 }
@@ -960,5 +963,71 @@ func TestNonBenignCreateWarningPrefersDefiniteLoss(t *testing.T) {
 					"whole diagnosis, so quoting the ambiguous one hides the actionable one", got.MsgID, tc.want)
 			}
 		})
+	}
+}
+
+// TestShellQuoteSurvivesTheShell runs hostile archive names and paths through a real
+// `sh -c`, the way RunBorg does, and checks the shell hands each one back as a single
+// literal argument: nothing executed, nothing expanded, nothing split.
+func TestShellQuoteSurvivesTheShell(t *testing.T) {
+	canary := filepath.Join(t.TempDir(), "pwned")
+	for _, s := range []string{
+		"plain",
+		"x;touch " + canary + ";#",
+		"x`touch " + canary + "`",
+		"x$(touch " + canary + ")",
+		"it's",
+		"''",
+		"a'\\''b",
+		"sp ace\ttab\nnewline",
+		"$HOME ${IFS} * ? [a] ~",
+		"x&&touch " + canary,
+		"x|touch " + canary,
+		"-dash",
+		"",
+	} {
+		out, err := exec.Command("sh", "-c", "printf '%s\\0' "+shellQuote(s)).Output()
+		if err != nil {
+			t.Fatalf("sh -c for %q: %v", s, err)
+		}
+		if got, want := string(out), s+"\x00"; got != want {
+			t.Errorf("shell rendered %q as %q, wanted it back verbatim", s, got)
+		}
+	}
+	if _, err := os.Stat(canary); err == nil {
+		t.Fatal("a quoted name executed a command")
+	}
+}
+
+// TestArchivePathIsQuoted pins every archive-taking command builder to the quoted path,
+// so a name from the controller cannot reach `sh -c` as shell syntax.
+func TestArchivePathIsQuoted(t *testing.T) {
+	a := &Archive{Name: "x;id"}
+	if got, want := a.archivePath(), "'::x;id'"; got != want {
+		t.Fatalf("Received %q, wanted %q", got, want)
+	}
+	if got := strings.Join(extractCommand(a.archivePath(), []string{"a;b"}, "1"), " "); !strings.HasSuffix(got, " '::x;id' 'a;b'") {
+		t.Errorf("Received %q, wanted the archive and the include path quoted", got)
+	}
+	if got := strings.Join(createCommand(a.archivePath(), "lz4", "1"), " "); !strings.Contains(got, " '::x;id' .") {
+		t.Errorf("Received %q, wanted the archive quoted", got)
+	}
+}
+
+// TestExpandUTCNow is the name generateName compares against the repository: borg's own
+// rendering of {utcnow}, in UTC whatever the local zone.
+func TestExpandUTCNow(t *testing.T) {
+	now := time.Date(2026, 12, 6, 21, 12, 33, 987654321, time.FixedZone("x", 3600))
+	for in, want := range map[string]string{
+		"auto-{utcnow}":       "auto-2026-12-06T20:12:33",
+		"manual-m-{utcnow}":   "manual-m-2026-12-06T20:12:33",
+		"name-m-{utcnow}":     "name-m-2026-12-06T20:12:33",
+		"fixed":               "fixed",
+		"t-{utcnow:%Y}":       "t-{utcnow:%Y}",
+		"{hostname}-{utcnow}": "{hostname}-2026-12-06T20:12:33",
+	} {
+		if got := expandUTCNow(in, now); got != want {
+			t.Errorf("expandUTCNow(%q) = %q, wanted %q", in, got, want)
+		}
 	}
 }
