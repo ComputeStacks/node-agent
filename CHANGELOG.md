@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.7.2
+
+Patch release. **No migrations.**
+
+- [FIX] Backups to an ssh backup server no longer fail intermittently with
+  `Remote: Warning: Permanently added '...' to the list of known hosts.` borg reports the ssh
+  client's own messages as warnings, and on a run that already ended with a harmless warning
+  (a file changed during the backup) that extra warning made the agent reject an archive borg
+  had written in full. The ssh client now runs with `LogLevel=ERROR`.
+
 ## v3.7.1
 
 Patch release. **No migrations.**

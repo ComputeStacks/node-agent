@@ -58,6 +58,9 @@ const (
 	backupPermissionErrorRecord    = `{"type": "log_message", "time": 1785723999.1000000, "message": "secret.txt: open: [Errno 13] Permission denied: 'secret.txt'", "levelname": "WARNING", "name": "borg.archiver", "msgid": "BackupPermissionError"}`
 	backupFileNotFoundErrorRecord  = `{"type": "log_message", "time": 1785865693.9905984, "message": "f08169: stat: [Errno 2] No such file or directory: 'f08169'", "levelname": "WARNING", "name": "borg.archiver", "msgid": "BackupFileNotFoundError"}`
 	backupRaceConditionErrorRecord = `{"type": "log_message", "time": 1785866746.1638827, "message": "f10002: file type or inode changed while we backed it up (race condition, skipped file)", "levelname": "WARNING", "name": "borg.archiver", "msgid": "BackupRaceConditionError"}`
+	// What borg --log-json makes of a plain stderr line from the ssh client: a root-logger
+	// WARNING with no msgid. BORG_RSH runs ssh with LogLevel=ERROR so this never appears.
+	remoteSSHWarningRecord = `{"type": "log_message", "time": 1785866800.0000000, "message": "Remote: Warning: Permanently added '[172.16.2.2]:2222' (ED25519) to the list of known hosts.", "levelname": "WARNING", "name": "root"}`
 )
 
 // Constructed rather than captured: no msgid-less ERROR and no question record turned

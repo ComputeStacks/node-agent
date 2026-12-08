@@ -197,6 +197,7 @@ func TestWroteCompleteArchive(t *testing.T) {
 		tornAndVanished   = fileChangedWarningRecord + "\r\n" + backupFileNotFoundErrorRecord + "\r\n" + createJSONPayloadTTY + "\r\n"
 		raced             = backupRaceConditionErrorRecord + "\r\n" + createJSONPayloadTTY + "\r\n"
 		vanishedAndRaced  = backupFileNotFoundErrorRecord + "\r\n" + backupRaceConditionErrorRecord + "\r\n" + createJSONPayloadTTY + "\r\n"
+		sshNoiseAndTorn   = remoteSSHWarningRecord + "\r\n" + fileChangedWarningRecord + "\r\n" + createJSONPayloadTTY + "\r\n"
 	)
 
 	for _, i := range []struct {
@@ -295,6 +296,13 @@ func TestWroteCompleteArchive(t *testing.T) {
 			// The two records a live volume in flux produces, and neither is downgradeable.
 			name: "vanished and raced together",
 			res:  ExecResult{ExitCode: borgWarningExit, Response: vanishedAndRaced},
+			want: false,
+		},
+		{
+			// Relayed ssh stderr is a msgid-less WARNING and refuses an otherwise benign run.
+			// This is why BORG_RSH passes -o LogLevel=ERROR; see TestContainerSpecRemoteEnv.
+			name: "relayed ssh warning beside a benign warning",
+			res:  ExecResult{ExitCode: borgWarningExit, Response: sshNoiseAndTorn},
 			want: false,
 		},
 		{
