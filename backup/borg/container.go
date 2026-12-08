@@ -318,7 +318,10 @@ func (r *Repository) containerSpec(target *types.Volume) (labels map[string]stri
 
 	if viper.GetBool("backups.borg.ssh.enabled") {
 		env = append(env, "BORG_REMOTE_PATH="+viper.GetString("backups.borg.ssh_borg_remote_path"))
-		env = append(env, "BORG_RSH=ssh -i "+viper.GetString("backups.borg.ssh.keyfile"))
+		// LogLevel=ERROR: borg --log-json relays any ssh stderr as a msgid-less WARNING
+		// record, and the backup container has no persistent known_hosts, so every run
+		// would carry "Permanently added ... to the list of known hosts".
+		env = append(env, "BORG_RSH=ssh -o LogLevel=ERROR -i "+viper.GetString("backups.borg.ssh.keyfile"))
 	}
 
 	mounts = []mount.Mount{

@@ -174,8 +174,8 @@ func TestContainerSpecRemoteEnv(t *testing.T) {
 	if got, ok := borgEnvValue(env, "BORG_REMOTE_PATH"); !ok || got != "/usr/local/bin/borg" {
 		t.Errorf("Received BORG_REMOTE_PATH %q (present=%v), wanted %q", got, ok, "/usr/local/bin/borg")
 	}
-	if got, ok := borgEnvValue(env, "BORG_RSH"); !ok || got != "ssh -i /etc/computestacks/borg.key" {
-		t.Errorf("Received BORG_RSH %q (present=%v), wanted %q", got, ok, "ssh -i /etc/computestacks/borg.key")
+	if got, ok := borgEnvValue(env, "BORG_RSH"); !ok || got != "ssh -o LogLevel=ERROR -i /etc/computestacks/borg.key" {
+		t.Errorf("Received BORG_RSH %q (present=%v), wanted %q", got, ok, "ssh -o LogLevel=ERROR -i /etc/computestacks/borg.key")
 	}
 
 	viper.Reset()
