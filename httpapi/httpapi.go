@@ -235,30 +235,54 @@ func (s *Server) routes() {
 	// --- Legacy monarx shim; identity is the Bearer, not {token} ---
 	s.mux.HandleFunc("GET /v1/kv/projects/{token}/metadata", s.requireCustomer(s.handleShimMetadata))
 
-	// --- Admin (per-node admin Bearer; project_id explicit in the path) ---
-	s.mux.HandleFunc("PUT /v1/admin/projects/{project_id}/managed/{path...}", s.requireAdmin(s.handleAdminManagedPut))
-
-	s.mux.HandleFunc("PUT /v1/admin/tenants/{project_id}", s.requireAdmin(s.handleAdminTenantPut))
-	s.mux.HandleFunc("DELETE /v1/admin/tenants/{project_id}", s.requireAdmin(s.handleAdminTenantDelete))
-
 	// --- Controller pull channel for the changelog (per-node admin Bearer) ---
 	s.mux.HandleFunc("GET /v1/admin/changelog", s.requireAdmin(s.handleAdminChangelogList))
 	s.mux.HandleFunc("POST /v1/admin/changelog/ack", s.requireAdmin(s.handleAdminChangelogAck))
 
-	// --- Controller DOWN desired-state + task dispatch (per-node admin Bearer) ---
+	// --- Admin (per-node admin Bearer) ---
+	s.adminRoutes(func(pattern string, h func(http.ResponseWriter, *http.Request, scope)) {
+		s.mux.HandleFunc(pattern, s.requireAdmin(h))
+	})
+}
+
+// adminRoutes registers the controller's admin handlers (everything but the
+// changelog pull channel) through reg, which supplies the authentication.
+func (s *Server) adminRoutes(reg func(pattern string, h func(http.ResponseWriter, *http.Request, scope))) {
+	// project_id is explicit in the path.
+	reg("PUT /v1/admin/projects/{project_id}/managed/{path...}", s.handleAdminManagedPut)
+
+	reg("PUT /v1/admin/tenants/{project_id}", s.handleAdminTenantPut)
+	reg("DELETE /v1/admin/tenants/{project_id}", s.handleAdminTenantDelete)
+
+	// --- Controller DOWN desired-state + task dispatch ---
 	// Each persists to control.db + the changelog and wakes the matching in-process
 	// consumer (dispatcher / firewall reconciler / scheduler) via a reconcile hook.
-	s.mux.HandleFunc("POST /v1/admin/tasks", s.requireAdmin(s.handleAdminTaskCreate))
-	s.mux.HandleFunc("PUT /v1/admin/nodes/{host}/firewall_rules", s.requireAdmin(s.handleAdminFirewallPut))
-	s.mux.HandleFunc("DELETE /v1/admin/nodes/{host}/firewall_rules", s.requireAdmin(s.handleAdminFirewallDelete))
-	s.mux.HandleFunc("PUT /v1/admin/projects/{project_id}/volumes/{name}", s.requireAdmin(s.handleAdminVolumePut))
-	s.mux.HandleFunc("DELETE /v1/admin/projects/{project_id}/volumes/{name}", s.requireAdmin(s.handleAdminVolumeDelete))
+	reg("POST /v1/admin/tasks", s.handleAdminTaskCreate)
+	reg("PUT /v1/admin/nodes/{host}/firewall_rules", s.handleAdminFirewallPut)
+	reg("DELETE /v1/admin/nodes/{host}/firewall_rules", s.handleAdminFirewallDelete)
+	reg("PUT /v1/admin/projects/{project_id}/volumes/{name}", s.handleAdminVolumePut)
+	reg("DELETE /v1/admin/projects/{project_id}/volumes/{name}", s.handleAdminVolumeDelete)
 
-	// --- Node maintenance hold (per-node admin Bearer) ---
-	s.mux.HandleFunc("GET /v1/admin/maintenance", s.requireAdmin(s.handleAdminMaintenanceGet))
-	s.mux.HandleFunc("GET /v1/admin/store-backup", s.requireAdmin(s.handleAdminStoreBackupGet))
-	s.mux.HandleFunc("PUT /v1/admin/maintenance", s.requireAdmin(s.handleAdminMaintenancePut))
-	s.mux.HandleFunc("DELETE /v1/admin/maintenance", s.requireAdmin(s.handleAdminMaintenanceDelete))
+	// --- Node maintenance hold ---
+	reg("GET /v1/admin/maintenance", s.handleAdminMaintenanceGet)
+	reg("GET /v1/admin/store-backup", s.handleAdminStoreBackupGet)
+	reg("PUT /v1/admin/maintenance", s.handleAdminMaintenancePut)
+	reg("DELETE /v1/admin/maintenance", s.handleAdminMaintenanceDelete)
+}
+
+// AdminHandler returns a handler serving the same admin routes as the :8500
+// listener, minus the changelog pull channel, WITHOUT the admin Bearer check:
+// the caller (the fleet stream dispatcher) has already authenticated the
+// controller over mutual TLS. It is bound to no port and must only be reached
+// from in-process code that applies its own route allow-list.
+func (s *Server) AdminHandler() http.Handler {
+	mux := http.NewServeMux()
+	s.adminRoutes(func(pattern string, h func(http.ResponseWriter, *http.Request, scope)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			h(w, r, scope{kind: scopeAdmin})
+		})
+	})
+	return mux
 }
 
 // authenticate decides the request scope from the Authorization header ALONE.
