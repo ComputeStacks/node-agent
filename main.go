@@ -6,6 +6,8 @@ import (
 	"cs-agent/config"
 	"cs-agent/dbbackup"
 	"cs-agent/firewall"
+	fleetclient "cs-agent/fleet/client"
+	"cs-agent/fleet/identity"
 	"cs-agent/httpapi"
 	"cs-agent/job"
 	"cs-agent/log"
@@ -198,6 +200,28 @@ func main() {
 		}
 	}()
 
+	// Fleet gateway channel (inert unless fleet.address is set; waits for
+	// enrollment). Started after the HTTP front door, for the same reason: its
+	// Calls stream is another DOWN surface. Own context so it stops with :8500.
+	fleetCtx, fleetCancel := context.WithCancel(ctx)
+	fleetDone := make(chan struct{})
+	fleet := fleetclient.New(fleetclient.Deps{
+		Store:        st,
+		Identity:     identity.NewStore(viper.GetString("fleet.dir"), viper.GetString("fleet.root")),
+		Admin:        srv.AdminHandler(),
+		AgentVersion: version,
+		Address:      viper.GetString("fleet.address"),
+		ServerName:   viper.GetString("fleet.server_name"),
+		Logger:       log.New(),
+	})
+	go func() {
+		defer close(fleetDone)
+		if err := fleet.Run(fleetCtx); err != nil {
+			log.New().Error("fleet client stopped", "error", err.Error())
+			sentry.CaptureException(err)
+		}
+	}()
+
 	// Not tied to ctx: the keepalive continues through the bounded shutdown drain.
 	go wd.Run(context.Background())
 	if err := watchdog.Notify("READY=1"); err != nil {
@@ -209,9 +233,9 @@ func main() {
 	log.New().Info("Agent Configuration", "backingFS", currentBackupMethod())
 
 	// Ordered shutdown. On SIGTERM/SIGINT:
-	//  1. Shut the HTTP DOWN surface first (drain in-flight customer requests;
-	//     they use the store) so a late DOWN write can't signal a reconciler we're
-	//     about to stop. In-process signals are non-blocking, so this order is safe.
+	//  1. Shut the HTTP DOWN surface and the fleet streams first (drain in-flight
+	//     customer and controller requests; they use the store) so a late DOWN
+	//     write can't signal a reconciler we're about to stop. In-process signals are non-blocking, so this order is safe.
 	//  2. Cancel ctx → dispatcher/workers/scheduler/firewall observe it and drain.
 	//  3. Bounded wait for the workers/loops to finish an in-flight job.
 	//  4. Close the store (nothing uses it after the workers stop).
@@ -225,6 +249,12 @@ func main() {
 	defer shutdownCancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.New().Warn("metadata server shutdown", "error", err)
+	}
+	fleetCancel()
+	select {
+	case <-fleetDone:
+	case <-shutdownCtx.Done():
+		log.New().Warn("fleet client did not stop before the shutdown deadline")
 	}
 
 	cancel()
