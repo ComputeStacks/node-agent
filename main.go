@@ -7,6 +7,7 @@ import (
 	"cs-agent/dbbackup"
 	"cs-agent/firewall"
 	fleetclient "cs-agent/fleet/client"
+	"cs-agent/fleet/dockercert"
 	"cs-agent/fleet/identity"
 	"cs-agent/httpapi"
 	"cs-agent/job"
@@ -205,9 +206,10 @@ func main() {
 	// Calls stream is another DOWN surface. Own context so it stops with :8500.
 	fleetCtx, fleetCancel := context.WithCancel(ctx)
 	fleetDone := make(chan struct{})
+	fleetIdentity := identity.NewStore(viper.GetString("fleet.dir"), viper.GetString("fleet.root"))
 	fleet := fleetclient.New(fleetclient.Deps{
 		Store:        st,
-		Identity:     identity.NewStore(viper.GetString("fleet.dir"), viper.GetString("fleet.root")),
+		Identity:     fleetIdentity,
 		Admin:        srv.AdminHandler(),
 		AgentVersion: version,
 		Address:      viper.GetString("fleet.address"),
@@ -221,6 +223,25 @@ func main() {
 			sentry.CaptureException(err)
 		}
 	}()
+
+	// dockerd certificate manager: acts only while the gateway's policy hands
+	// this node's docker certificates to the agent (HelloAck), and restarts
+	// dockerd only with live-restore on.
+	dockerCertDone := make(chan struct{})
+	if addr := viper.GetString("fleet.address"); addr != "" {
+		dc := dockercert.New(dockercert.Deps{
+			Fleet:   fleet,
+			Dial:    dockercert.FleetDialer(addr, viper.GetString("fleet.server_name"), fleetIdentity),
+			Docker:  dockercert.DockerAPI{Version: viper.GetString("docker.version")},
+			Quiet:   dockercert.MaintenanceQuiet(st, maintenance.DockerLister()),
+			Restart: dockercert.CommandRestarter(strings.Fields(viper.GetString("fleet.docker_restart_cmd"))),
+			Dir:     viper.GetString("fleet.docker_certs_dir"),
+			Logger:  log.New(),
+		})
+		go func() { defer close(dockerCertDone); dc.Run(fleetCtx) }()
+	} else {
+		close(dockerCertDone)
+	}
 
 	// Not tied to ctx: the keepalive continues through the bounded shutdown drain.
 	go wd.Run(context.Background())
@@ -255,6 +276,11 @@ func main() {
 	case <-fleetDone:
 	case <-shutdownCtx.Done():
 		log.New().Warn("fleet client did not stop before the shutdown deadline")
+	}
+	select {
+	case <-dockerCertDone:
+	case <-shutdownCtx.Done():
+		log.New().Warn("docker certificate manager did not stop before the shutdown deadline")
 	}
 
 	cancel()

@@ -185,6 +185,10 @@ func ConfigureApp() {
 	viper.SetDefault("fleet.server_name", "") // TLS name to verify; empty = host of fleet.address
 	viper.SetDefault("fleet.dir", "/etc/computestacks/fleet")
 	viper.SetDefault("fleet.root", "/etc/computestacks/fleet/root.pem")
+	// dockerd TLS directory the agent renews when the gateway's policy hands it the
+	// node's docker certificates, and the command that restarts dockerd to load them.
+	viper.SetDefault("fleet.docker_certs_dir", "/etc/docker/certs")
+	viper.SetDefault("fleet.docker_restart_cmd", "systemctl restart docker")
 
 }
 
