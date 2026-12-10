@@ -79,10 +79,16 @@ func serve(ctx context.Context, cfg *gateway.Config, log *slog.Logger) error {
 		return err
 	}
 	g := srv.GRPCServer()
+	sock, err := gateway.ListenSocket(cfg.Socket, srv.APIHandler(), log)
+	if err != nil {
+		lis.Close()
+		return fmt.Errorf("api socket: %w", err)
+	}
 
 	bg, bgCancel := context.WithCancel(ctx)
 	defer bgCancel()
 	listener := gateway.NewListener(cfg.DatabaseURL, store, reg, log)
+	srv.AttachListener(listener)
 	go listener.Run(bg)
 	go cert.Run(bg)
 	if dockerClient != nil {
@@ -90,16 +96,31 @@ func serve(ctx context.Context, cfg *gateway.Config, log *slog.Logger) error {
 	}
 	go gateway.RunHeartbeat(bg, store, version, startedAt, gateway.HeartbeatEvery, log)
 
-	errc := make(chan error, 1)
-	go func() { errc <- g.Serve(lis) }()
-	log.Info("cs-gateway serving", "listen", lis.Addr().String())
+	errc := make(chan error, 2)
+	go func() {
+		if err := g.Serve(lis); err != nil {
+			errc <- fmt.Errorf("grpc: %w", err)
+		}
+	}()
+	go func() {
+		if err := sock.Serve(); err != nil {
+			errc <- fmt.Errorf("api socket: %w", err)
+		}
+	}()
+	log.Info("cs-gateway serving", "listen", lis.Addr().String(), "socket", sock.Addr())
 
+	var runErr error
 	select {
-	case err := <-errc:
-		return fmt.Errorf("grpc: %w", err)
+	case runErr = <-errc:
 	case <-ctx.Done():
 	}
 	log.Info("cs-gateway stopping")
+	sctx, scancel := context.WithTimeout(context.Background(), gracefulStopCap)
+	defer scancel()
+	srv.CloseSessions(sctx)
+	if err := sock.Shutdown(sctx); err != nil {
+		log.Warn("api socket shutdown", "err", err)
+	}
 	done := make(chan struct{})
 	go func() { g.GracefulStop(); close(done) }()
 	select {
@@ -108,5 +129,5 @@ func serve(ctx context.Context, cfg *gateway.Config, log *slog.Logger) error {
 		log.Warn("graceful stop timed out; closing connections")
 		g.Stop()
 	}
-	return nil
+	return runErr
 }
