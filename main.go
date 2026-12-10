@@ -235,6 +235,7 @@ func main() {
 			Docker:  dockercert.DockerAPI{Version: viper.GetString("docker.version")},
 			Quiet:   dockercert.MaintenanceQuiet(st, maintenance.DockerLister()),
 			Restart: dockercert.CommandRestarter(strings.Fields(viper.GetString("fleet.docker_restart_cmd"))),
+			Served:  dockercert.DropInServedCert(viper.GetString("fleet.docker_dropin_dir"), viper.GetString("fleet.docker_tls_addr")),
 			Dir:     viper.GetString("fleet.docker_certs_dir"),
 			Logger:  log.New(),
 		})

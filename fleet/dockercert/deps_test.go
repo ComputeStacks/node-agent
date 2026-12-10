@@ -2,9 +2,15 @@ package dockercert
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,4 +143,64 @@ func TestFleetDialerRetryAfter(t *testing.T) {
 		t.Fatal("restarted")
 	}
 	e.assertUnchanged()
+}
+
+func TestDropInAddr(t *testing.T) {
+	cases := []struct{ conf, want string }{
+		{"[Service]\nExecStart=\nExecStart=/usr/bin/dockerd -H fd:// -H tcp://10.0.0.5:2376 --tlsverify --tlscacert=/etc/docker/certs/ca.crt --tlscert=/etc/docker/certs/server.crt\n", "10.0.0.5:2376"},
+		{"[Service]\nExecStart=\nExecStart=/usr/bin/dockerd \\\n  --tlsverify --tlscert=/x \\\n  -H=tcp://0.0.0.0:2376 -H unix:///var/run/docker.sock\n", "127.0.0.1:2376"},
+		{"[Service]\nExecStart=/usr/bin/dockerd --host tcp://node1.example:2376 --tlscert /x\n", "node1.example:2376"},
+	}
+	for i, c := range cases {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "other.conf"), []byte("[Service]\nExecStart=/usr/bin/dockerd -H tcp://9.9.9.9:2375\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "tls.conf"), []byte(c.conf), 0o644)
+		got, err := DropInAddr(dir)
+		if err != nil || got != c.want {
+			t.Errorf("case %d: %q, %v; want %q", i, got, err, c.want)
+		}
+	}
+	if _, err := DropInAddr(t.TempDir()); err == nil {
+		t.Error("empty dir accepted")
+	}
+}
+
+// ServedCert reads the leaf from a listener that requires a client cert.
+func TestServedCert(t *testing.T) {
+	ca := newTestCA(t, DockerCACommonName)
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leaf := ca.leaf(t, &k.PublicKey, nodeDNS, nodeIPs, time.Now().Add(time.Hour), x509.ExtKeyUsageServerAuth)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.cert)
+	lis, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{leaf.Raw, ca.cert.Raw}, PrivateKey: k}},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    pool,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis.Close()
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			go func() { c.(*tls.Conn).Handshake(); c.Close() }()
+		}
+	}()
+	got, err := DropInServedCert("", lis.Addr().String())(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint(got) != fingerprint(leaf) {
+		t.Fatal("wrong leaf")
+	}
+	closed, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := closed.Addr().String()
+	closed.Close()
+	if _, err := ServedCert(context.Background(), addr); err == nil {
+		t.Fatal("unreachable endpoint returned a cert")
+	}
 }

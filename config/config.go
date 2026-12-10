@@ -189,6 +189,10 @@ func ConfigureApp() {
 	// node's docker certificates, and the command that restarts dockerd to load them.
 	viper.SetDefault("fleet.docker_certs_dir", "/etc/docker/certs")
 	viper.SetDefault("fleet.docker_restart_cmd", "systemctl restart docker")
+	// Where to read the certificate dockerd actually serves: the -H tcp:// flag of the
+	// drop-in whose ExecStart sets --tlscert, unless docker_tls_addr (host:port) is set.
+	viper.SetDefault("fleet.docker_dropin_dir", "/etc/systemd/system/docker.service.d")
+	viper.SetDefault("fleet.docker_tls_addr", "")
 
 }
 

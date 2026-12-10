@@ -127,6 +127,8 @@ type fakeDocker struct {
 	liveRestore bool
 	down        bool
 	running     map[string]Container
+	served      *x509.Certificate // what the TLS listener presents
+	probeErr    error             // TLS listener unreachable
 }
 
 func (d *fakeDocker) LiveRestoreEnabled(context.Context) (bool, error) {
@@ -205,6 +207,8 @@ type env struct {
 	fleet    *fakeFleet
 	quiet    bool
 	restarts int
+	// serveStale makes a restart keep serving the previous certificate.
+	serveStale bool
 	// onRestart mutates the fake dockerd per restart (1-based count).
 	onRestart func(n int, d *fakeDocker)
 	now       time.Time
@@ -235,6 +239,7 @@ func newEnv(t *testing.T, issuer string, left time.Duration) *env {
 		ca = e.fleetCA
 	}
 	e.old = writeDir(t, e.dir, ca, time.Now().Add(left))
+	e.docker.served, _ = readCurrent(e.dir)
 	e.m = New(Deps{
 		Fleet: e.link,
 		Dial: func(context.Context) (fleetv1.FleetClient, func() error, error) {
@@ -249,12 +254,23 @@ func newEnv(t *testing.T, issuer string, left time.Duration) *env {
 		},
 		Restart: func(context.Context) error {
 			e.restarts++
+			e.docker.mu.Lock()
+			defer e.docker.mu.Unlock()
 			if e.onRestart != nil {
-				e.docker.mu.Lock()
 				e.onRestart(e.restarts, e.docker)
-				e.docker.mu.Unlock()
+			}
+			if c, err := readCurrent(e.dir); err == nil && !e.serveStale && !e.docker.down {
+				e.docker.served = c
 			}
 			return nil
+		},
+		Served: func(context.Context) (*x509.Certificate, error) {
+			e.docker.mu.Lock()
+			defer e.docker.mu.Unlock()
+			if e.docker.probeErr != nil {
+				return nil, e.docker.probeErr
+			}
+			return e.docker.served, nil
 		},
 		Dir:    e.dir,
 		Now:    func() time.Time { return e.now },
@@ -591,3 +607,65 @@ func TestDiff(t *testing.T) {
 	}
 }
 
+func TestServedOldCertAfterRestart(t *testing.T) {
+	e := newEnv(t, IssuerVault, 365*24*time.Hour)
+	e.serveStale = true
+	e.m.step(context.Background())
+	if e.restarts != 1 || !e.m.halted {
+		t.Fatalf("restarts=%d halted=%v", e.restarts, e.m.halted)
+	}
+	s := e.link.last(t)
+	if s.Issuer != IssuerVault || s.Verified || s.RestartedAtUnix == 0 {
+		t.Fatalf("state = %v, want the served vault cert, unverified", s)
+	}
+	e.assertUnchanged() // previous files restored to match what is served
+}
+
+func TestServedUnreachableAfterRestart(t *testing.T) {
+	e := newEnv(t, IssuerVault, 365*24*time.Hour)
+	e.onRestart = func(_ int, d *fakeDocker) { d.probeErr = errors.New("connection refused") }
+	e.m.step(context.Background())
+	if e.restarts != 1 || !e.m.halted {
+		t.Fatalf("restarts=%d halted=%v", e.restarts, e.m.halted)
+	}
+	if s := e.link.last(t); s.Issuer != IssuerVault || s.Verified {
+		t.Fatalf("state = %v, must not claim fleet", s)
+	}
+	if bytes.Equal(e.read(certFile), e.old[certFile]) {
+		t.Fatal("files rolled back without knowing what dockerd serves")
+	}
+}
+
+func TestStartReportFollowsServedCert(t *testing.T) {
+	// Fleet on disk, listener unreachable: nothing claimed.
+	e := newEnv(t, IssuerFleet, 60*24*time.Hour)
+	e.docker.probeErr = errors.New("refused")
+	e.m.step(context.Background())
+	if len(e.link.states) != 0 {
+		t.Fatalf("reported %v without seeing the served cert", e.link.states)
+	}
+	// Reachable again: reported.
+	e.docker.probeErr = nil
+	e.m.step(context.Background())
+	if s := e.link.last(t); s.Issuer != IssuerFleet {
+		t.Fatalf("state = %v", s)
+	}
+
+	// Fleet on disk but dockerd still serves a vault cert: report vault.
+	e2 := newEnv(t, IssuerFleet, 60*24*time.Hour)
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	e2.docker.served = e2.vault.leaf(t, &k.PublicKey, nodeDNS, nodeIPs, time.Now().Add(time.Hour), x509.ExtKeyUsageServerAuth)
+	e2.m.step(context.Background())
+	if s := e2.link.last(t); s.Issuer != IssuerVault || s.Verified {
+		t.Fatalf("state = %v", s)
+	}
+
+	// Vault on disk, unreachable: vault reported (the controller's default).
+	e3 := newEnv(t, IssuerVault, 365*24*time.Hour)
+	e3.link.on = false
+	e3.docker.probeErr = errors.New("refused")
+	e3.m.step(context.Background())
+	if s := e3.link.last(t); s.Issuer != IssuerVault || s.Verified {
+		t.Fatalf("state = %v", s)
+	}
+}

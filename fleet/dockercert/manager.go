@@ -92,10 +92,12 @@ type Deps struct {
 	Docker  Docker
 	Quiet   func(ctx context.Context) (quiet bool, why string, err error)
 	Restart func(ctx context.Context) error
-	Dir     string // default DefaultDir
-	Logger  hclog.Logger
-	Timing  Timing
-	Now     func() time.Time
+	// Served returns the leaf dockerd presents on its TLS listener.
+	Served func(ctx context.Context) (*x509.Certificate, error)
+	Dir    string // default DefaultDir
+	Logger hclog.Logger
+	Timing Timing
+	Now    func() time.Time
 	// Jitter returns a random duration in [0, max); default math/rand.
 	Jitter func(max time.Duration) time.Duration
 }
@@ -112,6 +114,9 @@ type Manager struct {
 	failures     int
 	halted       bool
 	badDirLogged bool
+	servedFor    string            // fingerprint of the on-disk leaf served was probed for
+	served       *x509.Certificate // what dockerd presents; nil = not known
+	probeLogged  string            // on-disk fingerprint a probe failure was logged for
 }
 
 // New returns a manager for d.
@@ -179,6 +184,54 @@ func (m *Manager) stateFor(leaf *x509.Certificate) *fleetv1.DockerCertState {
 	return s
 }
 
+// probe asks dockerd for the certificate it presents.
+func (m *Manager) probe(ctx context.Context) (*x509.Certificate, error) {
+	if m.d.Served == nil {
+		return nil, errors.New("no served-certificate probe configured")
+	}
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return m.d.Served(pctx)
+}
+
+// reportCurrent reports what dockerd serves, probing once per on-disk leaf
+// (each probe is a refused handshake in dockerd's log). The controller picks
+// its client certificate from the reported issuer, so "fleet" is reported
+// only when dockerd is seen presenting a fleet certificate. While the served
+// certificate is unknown, a fleet leaf on disk is not reported at all.
+func (m *Manager) reportCurrent(ctx context.Context, disk *x509.Certificate) {
+	fp := fingerprint(disk)
+	if m.servedFor != fp || m.served == nil {
+		m.servedFor, m.served = fp, nil
+		served, err := m.probe(ctx)
+		if err != nil {
+			if m.probeLogged != fp {
+				m.log.Warn("cannot read the certificate dockerd serves", "error", err)
+				m.probeLogged = fp
+			}
+		} else {
+			m.served = served
+			if fingerprint(served) != fp {
+				m.log.Error("dockerd serves a different certificate than the one in its TLS directory (it loads them only at start)",
+					"served_issuer", issuerOf(served), "served_not_after", served.NotAfter.UTC().Format(time.RFC3339),
+					"disk_issuer", issuerOf(disk), "disk_not_after", disk.NotAfter.UTC().Format(time.RFC3339))
+			}
+		}
+	}
+	switch {
+	case m.served != nil:
+		s := m.stateFor(m.served)
+		if fingerprint(m.served) != fp {
+			s.Verified = false
+		}
+		m.report(s)
+	case issuerOf(disk) != IssuerFleet:
+		s := m.stateFor(disk)
+		s.Verified = false
+		m.report(s)
+	}
+}
+
 func (m *Manager) report(s *fleetv1.DockerCertState) {
 	if m.last != nil && proto.Equal(m.last, s) {
 		return
@@ -199,7 +252,7 @@ func (m *Manager) step(ctx context.Context) {
 		return
 	}
 	m.badDirLogged = false
-	m.report(m.stateFor(cur))
+	m.reportCurrent(ctx, cur)
 
 	if !m.d.Fleet.DockerCertsByAgent() {
 		return
@@ -269,12 +322,12 @@ func (m *Manager) liveRestoreOK(ctx context.Context, cur *x509.Certificate, log 
 	if !on {
 		log.Error("docker certificate renewal REFUSED: dockerd live-restore is not enabled, so a restart would stop every container; enable live-restore in daemon.json")
 		m.liveRestOff = true
-		m.report(m.stateFor(cur))
+		m.reportCurrent(ctx, cur)
 		return false
 	}
 	if m.liveRestOff {
 		m.liveRestOff = false
-		m.report(m.stateFor(cur))
+		m.reportCurrent(ctx, cur)
 	}
 	return true
 }
@@ -411,18 +464,41 @@ func (m *Manager) restart(ctx context.Context, keyPEM []byte, v *validated, log 
 		m.rollback(ctx, log, restartedAt, rerr, perr)
 		return
 	}
-	if rerr != nil {
-		// dockerd answers, but the restart reported failure: whether it loaded
-		// the new files is unknown. Never restart again on a guess.
+
+	// The controller switches its client certificate on issuer "fleet":
+	// report it only when dockerd is seen serving the new leaf.
+	served, serr := m.probeServed(ctx)
+	switch {
+	case serr != nil:
+		// Unknown what dockerd loaded: keep reporting the previous
+		// certificate, so the controller does not switch. Files stay.
 		m.halted = true
-		m.finish(log, v.leaf, restartedAt, false)
-		log.Error("dockerd restart command failed but dockerd answers; not verified, not retrying until the agent restarts", "error", rerr)
+		m.finish(log, cur, nil, restartedAt, false)
+		log.Error("dockerd restarted but the certificate it serves could not be read; reporting the previous certificate, not verified, not retrying until the agent restarts", "error", serr, "restart_error", rerr)
+		return
+	case fingerprint(served) != fingerprint(v.leaf):
+		// dockerd did not load the new files: put the previous ones back so
+		// disk matches what is served. No second restart.
+		m.halted = true
+		if err := restorePrev(m.d.Dir); err != nil {
+			log.Error("restoring the previous dockerd certificates FAILED", "error", err)
+		}
+		m.finish(log, served, served, restartedAt, false)
+		log.Error("dockerd restarted but does NOT serve the renewed certificate; previous files restored, not verified, not retrying until the agent restarts",
+			"served_issuer", issuerOf(served), "served_not_after", served.NotAfter.UTC().Format(time.RFC3339), "restart_error", rerr)
+		return
+	case rerr != nil:
+		// Serves the new certificate, but the restart reported failure.
+		// Never restart again on a guess.
+		m.halted = true
+		m.finish(log, v.leaf, served, restartedAt, false)
+		log.Error("dockerd restart command failed, though dockerd serves the renewed certificate; not verified, not retrying until the agent restarts", "error", rerr)
 		return
 	}
 
 	verified, diffs := m.verify(ctx, before)
 	m.failures = 0
-	m.finish(log, v.leaf, restartedAt, verified)
+	m.finish(log, v.leaf, served, restartedAt, verified)
 	if verified {
 		log.Info("dockerd restarted with the renewed certificate; all running containers unchanged", "containers", len(before))
 		return
@@ -469,13 +545,37 @@ func (m *Manager) rollback(ctx context.Context, log hclog.Logger, restartedAt ti
 	} else {
 		log.Warn("dockerd answers again with the previous certificates", "restart_error", err2)
 	}
-	if prev, err := readCurrent(m.d.Dir); err == nil {
-		m.finish(log, prev, restartedAt, false)
+	if served, err := m.probe(ctx); err == nil {
+		m.finish(log, served, served, restartedAt, false)
+	} else if prev, err := readCurrent(m.d.Dir); err == nil {
+		m.finish(log, prev, nil, restartedAt, false)
 	}
 }
 
-// finish records and reports the outcome of a restart for leaf.
-func (m *Manager) finish(log hclog.Logger, leaf *x509.Certificate, restartedAt time.Time, verified bool) {
+// probeServed reads the served certificate, retrying while dockerd's TLS
+// listener comes up.
+func (m *Manager) probeServed(ctx context.Context) (*x509.Certificate, error) {
+	var err error
+	for i := 0; i < m.t.VerifyAttempts; i++ {
+		if i > 0 {
+			time.Sleep(m.t.VerifySpacing)
+		}
+		var c *x509.Certificate
+		if c, err = m.probe(ctx); err == nil {
+			return c, nil
+		}
+	}
+	return nil, err
+}
+
+// finish records and reports the outcome of a restart for leaf; served is
+// what dockerd was seen presenting (nil if unknown).
+func (m *Manager) finish(log hclog.Logger, leaf, served *x509.Certificate, restartedAt time.Time, verified bool) {
+	if disk, err := readCurrent(m.d.Dir); err == nil && served != nil {
+		m.servedFor, m.served = fingerprint(disk), served
+	} else {
+		m.servedFor, m.served = "", nil
+	}
 	if err := writeRecord(m.d.Dir, record{Fingerprint: fingerprint(leaf), RestartedAt: restartedAt.Unix(), Verified: verified}); err != nil {
 		log.Warn("could not record the dockerd restart outcome", "error", err)
 	}
