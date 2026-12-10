@@ -136,60 +136,6 @@ func (s *Server) handleAdminManagedPut(w http.ResponseWriter, r *http.Request, _
 	w.WriteHeader(http.StatusOK)
 }
 
-// handleAdminManagedDelete removes managed_kv[path] for the path's project.
-func (s *Server) handleAdminManagedDelete(w http.ResponseWriter, r *http.Request, _ scope) {
-	projectID := r.PathValue("project_id")
-	path := r.PathValue("path")
-	if err := s.store.ManagedDelete(r.Context(), projectID, path); err != nil {
-		s.storeError(w, err, "admin managed delete")
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-}
-
-// handleAdminDBGet reads customer_kv[path] for any project (the UI's
-// cross-tenant reads).
-func (s *Server) handleAdminDBGet(w http.ResponseWriter, r *http.Request, _ scope) {
-	projectID := r.PathValue("project_id")
-	path := r.PathValue("path")
-	e, found, err := s.store.CustomerGet(r.Context(), projectID, path)
-	if err != nil {
-		s.storeError(w, err, "admin db get")
-		return
-	}
-	if !found {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-	writeValue(w, e)
-}
-
-// handleAdminDBPut upserts customer_kv[path] for any project.
-func (s *Server) handleAdminDBPut(w http.ResponseWriter, r *http.Request, _ scope) {
-	projectID := r.PathValue("project_id")
-	path := r.PathValue("path")
-	body, ok := s.readBody(w, r)
-	if !ok {
-		return
-	}
-	if err := s.store.CustomerPut(r.Context(), projectID, path, r.Header.Get("Content-Type"), body); err != nil {
-		s.storeError(w, err, "admin db put")
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-}
-
-// handleAdminDBDelete removes customer_kv[path] for any project.
-func (s *Server) handleAdminDBDelete(w http.ResponseWriter, r *http.Request, _ scope) {
-	projectID := r.PathValue("project_id")
-	path := r.PathValue("path")
-	if err := s.store.CustomerDelete(r.Context(), projectID, path); err != nil {
-		s.storeError(w, err, "admin db delete")
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-}
-
 // tenantBody is the JSON body of PUT /v1/admin/tenants/{project_id}.
 type tenantBody struct {
 	TokenHash string `json:"token_hash"`
@@ -517,25 +463,6 @@ func (s *Server) handleAdminTaskCreate(w http.ResponseWriter, r *http.Request, _
 	}
 	s.fireHook(s.cfg.OnTaskCreated) // wake the dispatcher
 	writeJSON(w, http.StatusAccepted, taskCreateResponse{ID: req.ID, Created: created})
-}
-
-// taskCancelResponse is the body of DELETE /v1/admin/tasks/{id}. cancelled=false
-// means the task was not pending (already dispatched/terminal, or absent).
-type taskCancelResponse struct {
-	ID        string `json:"id"`
-	Cancelled bool   `json:"cancelled"`
-}
-
-// handleAdminTaskCancel cancels a still-pending task (best-effort; a running task
-// is left to finish).
-func (s *Server) handleAdminTaskCancel(w http.ResponseWriter, r *http.Request, _ scope) {
-	id := r.PathValue("id")
-	cancelled, err := s.store.CancelPendingTask(r.Context(), id)
-	if err != nil {
-		s.storeError(w, err, "cancel task")
-		return
-	}
-	writeJSON(w, http.StatusOK, taskCancelResponse{ID: id, Cancelled: cancelled})
 }
 
 // handleAdminFirewallPut stores a node's published-port NAT desired-state. The

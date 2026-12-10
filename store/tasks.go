@@ -323,14 +323,6 @@ func (s *Store) FailPendingTask(ctx context.Context, id string, result json.RawM
 	return failed, nil
 }
 
-// CancelPendingTask flips a task pending -> cancelled (and appends the snapshot)
-// only while it is still pending; a task already dispatched/terminal is left
-// untouched. Returns cancelled=false if the task was not pending (or absent).
-func (s *Store) CancelPendingTask(ctx context.Context, id string) (cancelled bool, err error) {
-	cancelled, err = s.casTaskStatus(ctx, id, TaskPending, TaskCancelled)
-	return cancelled, err
-}
-
 // EnqueueTeardown idempotently enqueues a volume.trash teardown task keyed by the
 // caller-supplied stable id ("volume.trash:<name>"). Plain CreateTask (ON CONFLICT
 // DO NOTHING) would tombstone a prior terminal attempt, so this inspects the

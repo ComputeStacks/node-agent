@@ -72,22 +72,6 @@ func TestAdminTaskCreate_Validation(t *testing.T) {
 	}
 }
 
-func TestAdminTaskCancel(t *testing.T) {
-	e := newTestEnv(t)
-	if _, err := e.st.CreateTask(ctxBG, store.Task{ID: "c1", Name: "volume.backup", Node: "n"}); err != nil {
-		t.Fatalf("seed task: %v", err)
-	}
-	resp := e.do("DELETE", "/v1/admin/tasks/c1", e.adminTok, nil)
-	mustStatus(t, resp, http.StatusOK)
-	var cr taskCancelResponse
-	if err := json.Unmarshal(readBody(t, resp), &cr); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if cr.ID != "c1" || !cr.Cancelled {
-		t.Fatalf("cancel response: %+v", cr)
-	}
-}
-
 func TestAdminFirewallPutDelete(t *testing.T) {
 	e := newTestEnv(t)
 
@@ -178,7 +162,6 @@ func TestAdminGroup2Routes_RequireAdmin(t *testing.T) {
 		body         []byte
 	}{
 		{"POST", "/v1/admin/tasks", []byte(`{"id":"x","name":"volume.backup","node":"n"}`)},
-		{"DELETE", "/v1/admin/tasks/x", nil},
 		{"PUT", "/v1/admin/nodes/node-a/firewall_rules", []byte(`{"rules":[]}`)},
 		{"DELETE", "/v1/admin/nodes/node-a/firewall_rules", nil},
 		{"PUT", "/v1/admin/projects/proj-a/volumes/vol-1", []byte(`{"node":"node-a"}`)},

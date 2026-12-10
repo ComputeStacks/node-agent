@@ -230,9 +230,6 @@ func TestAuth_CustomerOnAdminRoute_403(t *testing.T) {
 		body         []byte
 	}{
 		{"PUT", "/v1/admin/projects/proj-b/managed/metadata", []byte(`{}`)},
-		{"GET", "/v1/admin/projects/proj-b/db/x", nil},
-		{"PUT", "/v1/admin/projects/proj-b/db/x", []byte(`v`)},
-		{"DELETE", "/v1/admin/projects/proj-b/db/x", nil},
 		{"PUT", "/v1/admin/tenants/proj-b", []byte(`{"token_hash":"deadbeef"}`)},
 		{"DELETE", "/v1/admin/tenants/proj-b", nil},
 	}
@@ -366,10 +363,6 @@ func TestAdmin_PushManagedAndRead(t *testing.T) {
 	if !bytes.Equal(readBody(t, resp), blob) {
 		t.Fatalf("managed blob mismatch")
 	}
-
-	// Admin can delete it.
-	mustStatus(t, e.do("DELETE", "/v1/admin/projects/proj-x/managed/metadata", e.adminTok, nil), http.StatusOK)
-	mustStatus(t, e.do("GET", "/v1/managed/metadata", "tok-x", nil), http.StatusNotFound)
 }
 
 func TestAdmin_TenantCreateAndDelete(t *testing.T) {
@@ -410,29 +403,6 @@ func TestAdmin_TenantPut_MissingTokenHash_400(t *testing.T) {
 	e := newTestEnv(t)
 	resp := e.do("PUT", "/v1/admin/tenants/proj-a", e.adminTok, []byte(`{"status":"active"}`))
 	mustStatus(t, resp, http.StatusBadRequest)
-}
-
-// TestAdmin_CrossTenantDBRead: admin reads any project's customer_kv (the UI's
-// cross-tenant reads), addressed by the explicit project_id in the path.
-func TestAdmin_CrossTenantDBRead(t *testing.T) {
-	e := newTestEnv(t)
-	e.provisionTenant("proj-a", "tok-a", "active")
-
-	// Customer A writes; admin reads it cross-tenant by project_id.
-	mustStatus(t, e.do("PUT", "/v1/db/users", "tok-a", []byte("A-users")), http.StatusOK)
-	resp := e.do("GET", "/v1/admin/projects/proj-a/db/users", e.adminTok, nil)
-	mustStatus(t, resp, http.StatusOK)
-	if got := string(readBody(t, resp)); got != "A-users" {
-		t.Fatalf("admin cross-tenant read = %q", got)
-	}
-
-	// Admin can also write and delete cross-tenant.
-	mustStatus(t, e.do("PUT", "/v1/admin/projects/proj-a/db/users", e.adminTok, []byte("admin-set")), http.StatusOK)
-	if got := string(readBody(t, e.do("GET", "/v1/db/users", "tok-a", nil))); got != "admin-set" {
-		t.Fatalf("after admin write, customer reads %q", got)
-	}
-	mustStatus(t, e.do("DELETE", "/v1/admin/projects/proj-a/db/users", e.adminTok, nil), http.StatusOK)
-	mustStatus(t, e.do("GET", "/v1/db/users", "tok-a", nil), http.StatusNotFound)
 }
 
 // --- Shim ----------------------------------------------------------------------
@@ -523,12 +493,6 @@ func TestClientError_InvalidProjectID_400(t *testing.T) {
 	e := newTestEnv(t)
 
 	resp := e.do("PUT", "/v1/admin/projects/.bad/managed/metadata", e.adminTok, []byte("{}"))
-	mustStatus(t, resp, http.StatusBadRequest)
-
-	resp = e.do("GET", "/v1/admin/projects/.bad/db/x", e.adminTok, nil)
-	mustStatus(t, resp, http.StatusBadRequest)
-
-	resp = e.do("DELETE", "/v1/admin/projects/.bad/db/x", e.adminTok, nil)
 	mustStatus(t, resp, http.StatusBadRequest)
 }
 

@@ -74,7 +74,6 @@ type Store interface {
 	// DOWN handlers wake them via the Config.On* reconcile hooks.
 	CreateTask(ctx context.Context, t store.Task) (created bool, err error)
 	EnqueueTeardown(ctx context.Context, t store.Task, resetFailed bool) (enqueued bool, err error)
-	CancelPendingTask(ctx context.Context, id string) (cancelled bool, err error)
 	PutVolume(ctx context.Context, v store.Volume) error
 	DeleteVolume(ctx context.Context, name, projectID string) error
 	PutFirewallRules(ctx context.Context, node string, rules json.RawMessage) error
@@ -238,10 +237,6 @@ func (s *Server) routes() {
 
 	// --- Admin (per-node admin Bearer; project_id explicit in the path) ---
 	s.mux.HandleFunc("PUT /v1/admin/projects/{project_id}/managed/{path...}", s.requireAdmin(s.handleAdminManagedPut))
-	s.mux.HandleFunc("DELETE /v1/admin/projects/{project_id}/managed/{path...}", s.requireAdmin(s.handleAdminManagedDelete))
-	s.mux.HandleFunc("GET /v1/admin/projects/{project_id}/db/{path...}", s.requireAdmin(s.handleAdminDBGet))
-	s.mux.HandleFunc("PUT /v1/admin/projects/{project_id}/db/{path...}", s.requireAdmin(s.handleAdminDBPut))
-	s.mux.HandleFunc("DELETE /v1/admin/projects/{project_id}/db/{path...}", s.requireAdmin(s.handleAdminDBDelete))
 
 	s.mux.HandleFunc("PUT /v1/admin/tenants/{project_id}", s.requireAdmin(s.handleAdminTenantPut))
 	s.mux.HandleFunc("DELETE /v1/admin/tenants/{project_id}", s.requireAdmin(s.handleAdminTenantDelete))
@@ -254,7 +249,6 @@ func (s *Server) routes() {
 	// Each persists to control.db + the changelog and wakes the matching in-process
 	// consumer (dispatcher / firewall reconciler / scheduler) via a reconcile hook.
 	s.mux.HandleFunc("POST /v1/admin/tasks", s.requireAdmin(s.handleAdminTaskCreate))
-	s.mux.HandleFunc("DELETE /v1/admin/tasks/{id}", s.requireAdmin(s.handleAdminTaskCancel))
 	s.mux.HandleFunc("PUT /v1/admin/nodes/{host}/firewall_rules", s.requireAdmin(s.handleAdminFirewallPut))
 	s.mux.HandleFunc("DELETE /v1/admin/nodes/{host}/firewall_rules", s.requireAdmin(s.handleAdminFirewallDelete))
 	s.mux.HandleFunc("PUT /v1/admin/projects/{project_id}/volumes/{name}", s.requireAdmin(s.handleAdminVolumePut))

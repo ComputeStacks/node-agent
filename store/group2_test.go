@@ -111,35 +111,6 @@ func TestUpdateTaskStatus(t *testing.T) {
 	}
 }
 
-func TestCancelPendingTask(t *testing.T) {
-	s := open(t, Options{})
-	if _, err := s.CreateTask(ctx, Task{ID: "c1", Name: "volume.backup", Node: "n"}); err != nil {
-		t.Fatal(err)
-	}
-	cancelled, err := s.CancelPendingTask(ctx, "c1")
-	if err != nil || !cancelled {
-		t.Fatalf("cancel: cancelled=%v err=%v", cancelled, err)
-	}
-	got, _, _ := s.GetTask(ctx, "c1")
-	if got.Status != TaskCancelled {
-		t.Fatalf("status = %q, want cancelled", got.Status)
-	}
-	// Cancelling a non-pending task is a no-op and appends no changelog row.
-	cancelled, err = s.CancelPendingTask(ctx, "c1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cancelled {
-		t.Fatal("second cancel = true, want false")
-	}
-	if got := countTable(t, s, "changelog"); got != 2 {
-		t.Fatalf("changelog = %d, want 2 (create + cancel)", got)
-	}
-	if c, err := s.CancelPendingTask(ctx, "nope"); err != nil || c {
-		t.Fatalf("cancel absent: c=%v err=%v", c, err)
-	}
-}
-
 func TestListPendingTasks(t *testing.T) {
 	s := open(t, Options{})
 	for _, id := range []string{"a1", "a2"} {
