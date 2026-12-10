@@ -1,0 +1,26 @@
+FROM --platform=$BUILDPLATFORM golang:1.24 AS build-stage
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+ARG COMMIT=unknown
+
+WORKDIR /app
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . ./
+
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+  go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
+  -o /cs-gateway ./cmd/cs-gateway
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=build-stage /cs-gateway /cs-gateway
+
+EXPOSE 7443
+
+ENTRYPOINT ["/cs-gateway"]
+CMD ["serve"]

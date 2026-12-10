@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write        # create the GitHub Release + upload assets
+  packages: write        # push the fleet-gateway image to ghcr.io
 
 # The apt repo is stateful (index rebuilt from the full pool); never publish two
 # releases concurrently.
@@ -122,3 +123,42 @@ jobs:
 
       - name: Publish apt repo to S3 (Release files last)
         run: go run ./cmd/apt-publish push aptrepo
+
+  gateway-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compute image tags
+        id: meta
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          img="ghcr.io/computestacks/fleet-gateway"
+          tags="${img}:${ver}"
+          # A prerelease (2.0.0-rc1) gets only its exact tag, never a moving major.minor.
+          if [[ "$ver" != *-* ]]; then
+            tags="${tags},${img}:${ver%.*}"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.gateway
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ github.sha }}

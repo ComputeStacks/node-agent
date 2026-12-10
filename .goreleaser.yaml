@@ -26,13 +26,33 @@ builds:
       - -X main.commit={{ .Commit }}
       - -X main.date={{ .CommitDate }}
 
+  - id: cs-gateway
+    main: ./cmd/cs-gateway
+    binary: cs-gateway
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .Commit }}
+      - -X main.date={{ .CommitDate }}
+
 archives:
   - id: cs-agent
+    ids: [cs-agent]
     formats: [tar.gz]
     name_template: "cs-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+  - id: cs-gateway
+    ids: [cs-gateway]
+    formats: [tar.gz]
+    name_template: "cs-gateway_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
 nfpms:
   - id: cs-agent
+    ids: [cs-agent]
     package_name: cs-agent
     vendor: ComputeStacks
     homepage: https://github.com/computestacks/node-agent
