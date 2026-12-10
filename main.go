@@ -49,6 +49,9 @@ const agentUsage = `Usage:
   cs-agent store-restore <list|control|project|node> [flags]
         Restore the agent's databases from off-node backups. The agent must
         be stopped. Run "cs-agent store-restore help" for its flags.
+  cs-agent enroll [flags]
+        Enroll this node with the fleet gateway using a one-time token.
+        Run "cs-agent enroll help" for its flags.
   cs-agent help
         Show this help.
 
@@ -62,6 +65,7 @@ The daemon reads agent.yml from /etc/computestacks, then the working directory.
 // agentCommands are the subcommands; anything else runs the daemon. Each is
 // dispatched before flag parsing so its own flags are not seen by the daemon.
 var agentCommands = map[string]func(args []string) int{
+	"enroll":        runEnrollCLI,
 	"maintenance":   runMaintenanceCLI,
 	"store-restore": runStoreRestoreCLI,
 	"help": func([]string) int {

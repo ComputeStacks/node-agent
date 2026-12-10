@@ -184,6 +184,11 @@ backups:
       sse: "AES256" # server-side encryption (the exported tar is unencrypted)
       default_ttl_sec: 43200 # presigned URL lifetime when the request doesn't specify (12h)
       max_ttl_sec: 86400 # hard cap on a requested TTL (24h)
+fleet: # Fleet gateway: the agent dials the controller's gateway over mutual TLS
+  address: "" # host:port of the gateway (e.g. "gateway.example.com:7443"); empty disables the fleet channel
+  server_name: "" # TLS name the gateway certificate must carry; empty = host part of address
+  dir: "/etc/computestacks/fleet" # key.pem and cert.pem written by "cs-agent enroll"
+  root: "/etc/computestacks/fleet/root.pem" # fleet root CA, installed out of band before enrolling
 mariadb: # MariaDB backups (mariadb-backup)
   lock_wait:
     timeout: 60 # Seconds a backup may wait for its backup lock (held up by long DDL or MyISAM writes) before it is stopped; 0 disables. MariaDB < 10.4: how long to wait for running queries before giving up.

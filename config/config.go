@@ -180,6 +180,12 @@ func ConfigureApp() {
 	// (MariaDB < 10.4: mariabackup's --ftwrl-wait-timeout).
 	viper.SetDefault("mariadb.lock_wait.timeout", 60)
 
+	// Fleet gateway (controller channel). An empty address disables it.
+	viper.SetDefault("fleet.address", "")     // host:port of the fleet gateway
+	viper.SetDefault("fleet.server_name", "") // TLS name to verify; empty = host of fleet.address
+	viper.SetDefault("fleet.dir", "/etc/computestacks/fleet")
+	viper.SetDefault("fleet.root", "/etc/computestacks/fleet/root.pem")
+
 }
 
 // ReleaseEnvironment is a helper used to determine current release
