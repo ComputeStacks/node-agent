@@ -49,6 +49,7 @@ type Server struct {
 	Log        *slog.Logger
 
 	enrollFails *failLimiter
+	live        liveSessions // Connect/Calls streams served here (live.go)
 }
 
 // NewServer returns a Server. cert serves the gateway's TLS certificate.
