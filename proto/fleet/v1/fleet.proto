@@ -1,0 +1,159 @@
+// Fleet protocol between a node agent (cs-agent) and the fleet gateway
+// (cs-gateway). The agent always dials the gateway. Every RPC except Enroll
+// requires a client certificate issued by the Node Identity CA; the node's
+// identity is the URI SAN urn:computestacks:node:<id> on that certificate.
+syntax = "proto3";
+
+package computestacks.fleet.v1;
+
+option go_package = "cs-agent/proto/fleet/v1;fleetv1";
+
+service Fleet {
+  // Enroll exchanges a one-time enrollment token and a CSR for a node
+  // identity certificate. Server-TLS only: no client certificate is required.
+  rpc Enroll(EnrollRequest) returns (EnrollResponse);
+
+  // Renew issues a fresh certificate for the calling node (mTLS).
+  rpc Renew(RenewRequest) returns (RenewResponse);
+
+  // Connect carries the node's changelog to the gateway and the gateway's
+  // acknowledgements back (mTLS).
+  rpc Connect(stream NodeMsg) returns (stream GatewayMsg);
+
+  // Calls relays controller-originated requests to the node. The gateway
+  // sends CallRequests; the node answers each with a CallResponse carrying
+  // the same corr_id (mTLS).
+  rpc Calls(stream CallResponse) returns (stream CallRequest);
+}
+
+message EnrollRequest {
+  // One-time enrollment token issued by the controller.
+  string token = 1;
+  // PKCS#10 CSR (DER). Only its public key is used; subject and SANs are ignored.
+  bytes csr_der = 2;
+  string agent_version = 3;
+}
+
+message EnrollResponse {
+  // Leaf certificate followed by the Node Identity CA certificate (PEM).
+  bytes cert_chain_pem = 1;
+  // Offline root certificate (PEM), used to verify the gateway.
+  bytes root_pem = 2;
+  int64 node_id = 3;
+}
+
+message RenewRequest {
+  enum Kind {
+    NODE_IDENTITY = 0;
+    DOCKER_SERVER = 1;
+  }
+  Kind kind = 1;
+  // PKCS#10 CSR (DER). Only its public key is used; subject and SANs are ignored.
+  bytes csr_der = 2;
+}
+
+message RenewResponse {
+  // Leaf certificate followed by the issuing intermediate (PEM).
+  bytes cert_chain_pem = 1;
+  // For DOCKER_SERVER: the Docker API CA certificate only (dockerd's client CA).
+  bytes ca_pem = 2;
+}
+
+// NodeMsg is sent by the agent on the Connect stream.
+message NodeMsg {
+  oneof msg {
+    Hello hello = 1;
+    ChangeBatch change_batch = 2;
+    Heartbeat heartbeat = 3;
+    DockerCertState docker_cert_state = 4;
+  }
+}
+
+// Hello is the first message on every Connect stream.
+message Hello {
+  // Identifies this agent's changelog instance; sequence numbers are only
+  // comparable within one instance.
+  string instance_id = 1;
+  string agent_version = 2;
+  // Highest changelog sequence number the agent has written.
+  int64 high_water = 3;
+}
+
+message ChangeBatch {
+  repeated Entry entries = 1;
+  int64 high_water = 2;
+}
+
+// Entry is one changelog row.
+message Entry {
+  int64 seq = 1;
+  string entity_type = 2;
+  // JSON-encoded entry object, identical to the HTTP changelog page entry.
+  bytes json = 3;
+}
+
+// Heartbeat is sent periodically; it also reports the agent's view of dockerd.
+message Heartbeat {
+  bool docker_ok = 1;
+  string docker_error = 2;
+  int64 docker_checked_unix = 3;
+}
+
+// DockerCertState reports the dockerd server certificate currently in use.
+message DockerCertState {
+  int64 not_after_unix = 1;
+  // "vault" or "fleet".
+  string issuer = 2;
+  int64 restarted_at_unix = 3;
+  // True once dockerd was verified to serve this certificate.
+  bool verified = 4;
+}
+
+// GatewayMsg is sent by the gateway on the Connect stream.
+message GatewayMsg {
+  oneof msg {
+    HelloAck hello_ack = 1;
+    Ack ack = 2;
+    Ping ping = 3;
+  }
+}
+
+// HelloAck answers Hello, and is re-sent whenever the node's policy changes.
+message HelloAck {
+  // The agent resumes sending entries with seq > resume_after.
+  int64 resume_after = 1;
+  // False while the controller still consumes this node over HTTP.
+  bool consume = 2;
+  // True when the agent, not the legacy issuer, manages dockerd certificates.
+  bool docker_certs_by_agent = 3;
+}
+
+message Ack {
+  // Highest seq durably stored by the gateway.
+  int64 ingested_seq = 1;
+  // Highest seq applied by the controller.
+  int64 projected_seq = 2;
+}
+
+message Ping {}
+
+// CallRequest is a controller-originated HTTP-style request for the node agent.
+message CallRequest {
+  string corr_id = 1;
+  string method = 2;
+  string path = 3;
+  string raw_query = 4;
+  map<string, string> headers = 5;
+  bytes body = 6;
+  // Absolute deadline, Unix milliseconds.
+  int64 deadline_unix_ms = 7;
+}
+
+// CallResponse answers the CallRequest with the same corr_id.
+message CallResponse {
+  string corr_id = 1;
+  int32 status = 2;
+  // Response headers; carries Content-Type.
+  map<string, string> headers = 3;
+  bytes body = 4;
+}
