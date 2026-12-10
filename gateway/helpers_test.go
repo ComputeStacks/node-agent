@@ -250,8 +250,8 @@ func insertNode(t *testing.T, s *Store, hostname string, active, dockerByAgent b
 func insertToken(t *testing.T, s *Store, nodeID int64, token string, expiresIn time.Duration) {
 	t.Helper()
 	_, err := s.pool.Exec(context.Background(), `
-		INSERT INTO fleet_enrollment_tokens (node_id, token_digest, expires_at)
-		VALUES ($1, $2, now() + $3::interval)`, nodeID, digest(token), fmt.Sprintf("%d seconds", int(expiresIn.Seconds())))
+		INSERT INTO fleet_enrollment_tokens (node_id, token_digest, expires_at, created_at, updated_at)
+		VALUES ($1, $2, now() + $3::interval, now(), now())`, nodeID, digest(token), fmt.Sprintf("%d seconds", int(expiresIn.Seconds())))
 	if err != nil {
 		t.Fatal(err)
 	}
