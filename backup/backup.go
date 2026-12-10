@@ -115,6 +115,7 @@ func Perform(ctx context.Context, st *store.Store, task store.Task, projectEvent
 	preBackupSuccess := preBackup(&vol, projectEvent)
 
 	backupSucceeded := false
+	var committedName string
 
 	// createErr carries the create failure's reason out to the return, so result_json
 	// gets borg's own diagnosis instead of runner.go's synthesized "task reported
@@ -151,6 +152,10 @@ func Perform(ctx context.Context, st *store.Store, task store.Task, projectEvent
 			// logs a concise "Completed backup" line (archive id + duration). The
 			// full response is only worth logging on failure (see archiveErr above).
 			projectEvent.Record(archiveMsg.ToYaml())
+
+			// The name borg committed: placeholders expanded and any collision suffix
+			// applied. archive.Name (updated in place by Create) is the fallback.
+			committedName = committedArchiveName(archiveMsg, archive.Name)
 
 			// A benign warning is a success with something the customer should see: borg
 			// wrote the archive, but a file changed while it was being read, so that
@@ -189,6 +194,16 @@ func Perform(ctx context.Context, st *store.Store, task store.Task, projectEvent
 		return createErr
 	}
 
+	projectEvent.Set("archive_name", committedName)
 	projectEvent.Set("last_backup", time.Now().Unix())
 	return nil
+}
+
+// committedArchiveName is the archive name borg committed, for result_json's
+// archive_name: borg's own report when present, else the in-place expanded name.
+func committedArchiveName(msg borg.ArchiveMessage, fallback string) string {
+	if msg.Archive.Name != "" {
+		return msg.Archive.Name
+	}
+	return fallback
 }
