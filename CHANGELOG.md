@@ -1,5 +1,35 @@
 # Changelog
 
+## v3.8.0
+
+Minor release. **No migrations (`control.db` schema unchanged).** New, optional `fleet:` block in
+`agent.yml`; with it unset (the default) nothing changes. The unused admin routes listed below
+are removed.
+
+- [FEATURE] Fleet enrollment. `cs-agent enroll` exchanges a one-time token from the controller
+  for a node identity certificate, generating a new key on the node. The token is read from
+  `CS_ENROLL_TOKEN` (or `--token`), and the gateway is verified against the fleet root
+  certificate already installed on the node, never one fetched from the network. The identity is
+  renewed automatically.
+- [FEATURE] Outbound mTLS control channel. Once the controller flips a node to the `fleet`
+  transport, the agent holds an outbound mutually authenticated stream to the gateway and the
+  controller reaches it through that, replacing inbound admin HTTP for that node. Nodes not
+  flipped keep working over the existing path, and the controller can flip a node back.
+- [FEATURE] Agent-managed dockerd TLS certificates (opt-in per node, set from the controller).
+  The agent renews the node's docker server certificate itself. It restarts dockerd to load a new
+  one only when `live-restore` is enabled, the node is quiet, and at least 24 hours have passed
+  since its last restart, then verifies the running containers are unchanged.
+- [FEATURE] `cs-gateway`, the controller-side gateway, ships as a binary in the release archives
+  and as the container image `ghcr.io/computestacks/fleet-gateway`. `cs-gateway ca` carries the
+  certificate authority ceremony commands (`init-root`, `new-intermediate`, `sign-intermediate`,
+  `verify`).
+- [CHANGE] Backup results now include `archive_name`, the name of the archive the backup wrote.
+- [CHANGE] New config under `fleet:` (`address`, `server_name`, `dir`, `root`, `docker_certs_dir`,
+  `docker_restart_cmd`, `docker_dropin_dir`, `docker_tls_addr`). An empty `fleet.address` disables
+  the channel.
+- [REMOVED] Admin routes nothing calls: managed `DELETE`, the admin database `GET`, `PUT` and
+  `DELETE`, and task cancel.
+
 ## v3.7.2
 
 Patch release. **No migrations.**
