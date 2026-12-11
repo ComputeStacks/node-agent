@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"cs-agent/store"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
 
@@ -27,18 +30,59 @@ type fakeGateway struct {
 	*fleettest.Server
 	connects chan *connectSess
 	calls    chan *callsSess
+
+	mu       sync.Mutex
+	refused  map[string]bool // client certificate serials refused as revoked
+	refusals int
+}
+
+// refuse makes the gateway refuse RPCs authenticated by serial, as the real
+// gateway does for a revoked certificate.
+func (g *fakeGateway) refuse(serial string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refused[serial] = true
+}
+
+func (g *fakeGateway) refusalCount() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.refusals
+}
+
+// auth checks the caller's certificate and returns its serial.
+func (g *fakeGateway) auth(ctx context.Context) (string, error) {
+	if _, err := fleettest.PeerNodeID(ctx); err != nil {
+		return "", status.Error(codes.Unauthenticated, err.Error())
+	}
+	serial := peerSerial(ctx)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.refused[serial] {
+		g.refusals++
+		return "", status.Error(codes.PermissionDenied, "certificate revoked")
+	}
+	return serial, nil
+}
+
+func peerSerial(ctx context.Context) string {
+	p, _ := peer.FromContext(ctx)
+	ti := p.AuthInfo.(credentials.TLSInfo)
+	return ti.State.PeerCertificates[0].SerialNumber.String()
 }
 
 type connectSess struct {
-	st   fleetv1.Fleet_ConnectServer
-	in   chan *fleetv1.NodeMsg
-	drop chan struct{}
+	serial string
+	st     fleetv1.Fleet_ConnectServer
+	in     chan *fleetv1.NodeMsg
+	drop   chan struct{}
 }
 
 type callsSess struct {
-	st   fleetv1.Fleet_CallsServer
-	in   chan *fleetv1.CallResponse
-	drop chan struct{}
+	serial string
+	st     fleetv1.Fleet_CallsServer
+	in     chan *fleetv1.CallResponse
+	drop   chan struct{}
 }
 
 func newFakeGateway(ca *fleettest.CA) *fakeGateway {
@@ -46,14 +90,16 @@ func newFakeGateway(ca *fleettest.CA) *fakeGateway {
 		Server:   &fleettest.Server{CA: ca, NodeID: 7},
 		connects: make(chan *connectSess, 16),
 		calls:    make(chan *callsSess, 16),
+		refused:  map[string]bool{},
 	}
 }
 
 func (g *fakeGateway) Connect(st fleetv1.Fleet_ConnectServer) error {
-	if _, err := fleettest.PeerNodeID(st.Context()); err != nil {
-		return status.Error(codes.Unauthenticated, err.Error())
+	serial, err := g.auth(st.Context())
+	if err != nil {
+		return err
 	}
-	s := &connectSess{st: st, in: make(chan *fleetv1.NodeMsg, 4096), drop: make(chan struct{})}
+	s := &connectSess{serial: serial, st: st, in: make(chan *fleetv1.NodeMsg, 4096), drop: make(chan struct{})}
 	g.connects <- s
 	errc := make(chan error, 1)
 	go func() {
@@ -75,10 +121,11 @@ func (g *fakeGateway) Connect(st fleetv1.Fleet_ConnectServer) error {
 }
 
 func (g *fakeGateway) Calls(st fleetv1.Fleet_CallsServer) error {
-	if _, err := fleettest.PeerNodeID(st.Context()); err != nil {
-		return status.Error(codes.Unauthenticated, err.Error())
+	serial, err := g.auth(st.Context())
+	if err != nil {
+		return err
 	}
-	s := &callsSess{st: st, in: make(chan *fleetv1.CallResponse, 64), drop: make(chan struct{})}
+	s := &callsSess{serial: serial, st: st, in: make(chan *fleetv1.CallResponse, 64), drop: make(chan struct{})}
 	g.calls <- s
 	errc := make(chan error, 1)
 	go func() {

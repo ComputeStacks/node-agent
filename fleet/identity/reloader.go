@@ -98,6 +98,25 @@ func (r *Reloader) Current() (*Identity, error) {
 	return r.cur, nil
 }
 
+// Refresh is Current without the check interval: it re-reads the files now if
+// they changed since they were last read. A pair that fails to load leaves the
+// previous identity in service.
+func (r *Reloader) Refresh() (*Identity, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cur == nil {
+		if err := r.reloadLocked(); err != nil {
+			return nil, err
+		}
+		return r.cur, nil
+	}
+	r.lastCheck = r.now()
+	if stamp, err := r.statLocked(); err == nil && stamp != r.stamp {
+		_ = r.reloadLocked() // keep the previous identity on failure
+	}
+	return r.cur, nil
+}
+
 // GetClientCertificate implements tls.Config.GetClientCertificate.
 func (r *Reloader) GetClientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 	id, err := r.Current()

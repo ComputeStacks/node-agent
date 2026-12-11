@@ -195,20 +195,16 @@ func (c *Client) Run(ctx context.Context) error {
 	if conn == nil {
 		return nil // ctx done
 	}
-	defer conn.Close()
-	fc := fleetv1.NewFleetClient(conn)
+	gc := newGatewayConn(c.rl, conn, func() (*grpc.ClientConn, error) {
+		return identity.Dial(ctx, c.d.Address, c.d.ServerName, c.d.Identity, c.rl, true)
+	}, c.log)
+	defer gc.close()
 
 	var wg sync.WaitGroup
 	wg.Add(3)
-	go func() { defer wg.Done(); c.renewLoop(ctx, fc) }()
-	go func() {
-		defer wg.Done()
-		c.streamLoop(ctx, "connect", func(ctx context.Context) (time.Time, error) { return c.connectOnce(ctx, fc) })
-	}()
-	go func() {
-		defer wg.Done()
-		c.streamLoop(ctx, "calls", func(ctx context.Context) (time.Time, error) { return c.callsOnce(ctx, fc) })
-	}()
+	go func() { defer wg.Done(); c.renewLoop(ctx, gc) }()
+	go func() { defer wg.Done(); c.streamLoop(ctx, "connect", gc, c.connectOnce) }()
+	go func() { defer wg.Done(); c.streamLoop(ctx, "calls", gc, c.callsOnce) }()
 	wg.Wait()
 	return nil
 }
@@ -251,11 +247,15 @@ func (c *Client) tryDial(ctx context.Context) (*grpc.ClientConn, error) {
 // streamLoop runs once until ctx ends, reconnecting with exponential backoff
 // and full jitter. once returns when its stream ends, with the time the
 // stream became healthy (zero if it never did); a stream healthy for
-// HealthyAfter resets the backoff.
-func (c *Client) streamLoop(ctx context.Context, name string, once func(context.Context) (time.Time, error)) {
+// HealthyAfter resets the backoff. Each attempt acquires the gateway
+// connection, which is replaced when the identity changed or the gateway
+// refused it.
+func (c *Client) streamLoop(ctx context.Context, name string, gc *gatewayConn, once func(context.Context, fleetv1.FleetClient) (time.Time, error)) {
 	attempt := 0
 	for ctx.Err() == nil {
-		healthySince, err := once(ctx)
+		ref := gc.acquire()
+		healthySince, err := once(ctx, ref.fc)
+		gc.release(ref, err)
 		if ctx.Err() != nil {
 			return
 		}
@@ -274,13 +274,16 @@ func (c *Client) streamLoop(ctx context.Context, name string, once func(context.
 // renewLoop renews the node identity at start and every RenewCheck once it
 // needs renewal, retrying failures with backoff. A failed renewal leaves the
 // current certificate in service until it expires.
-func (c *Client) renewLoop(ctx context.Context, fc fleetv1.FleetClient) {
+func (c *Client) renewLoop(ctx context.Context, gc *gatewayConn) {
 	attempt := 0
 	for {
 		wait := c.t.RenewCheck
 		id, err := c.rl.Current()
 		if err == nil && identity.NeedsRenewal(id, time.Now()) {
-			if err := identity.RenewIdentity(ctx, fc, c.d.Identity, c.rl); err != nil {
+			ref := gc.acquire()
+			err := identity.RenewIdentity(ctx, ref.fc, c.d.Identity, c.rl)
+			gc.release(ref, err)
+			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}

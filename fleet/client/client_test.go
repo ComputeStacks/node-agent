@@ -362,6 +362,69 @@ func TestRenewal_NotWhenFresh(t *testing.T) {
 	}
 }
 
+func (e *env) serial() string {
+	e.t.Helper()
+	id, err := e.idst.Load()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id.Leaf.SerialNumber.String()
+}
+
+// A re-enrollment while the client runs: the gateway refuses the old
+// certificate on the existing connection, so the client must redial with the
+// new identity instead of retrying on the old transport.
+func TestRedial_AfterReenroll(t *testing.T) {
+	e := newEnv(t, true, time.Hour)
+	oldSerial := e.serial()
+	e.run()
+	s1, c1 := e.connect(), e.callsStream()
+	if s1.serial != oldSerial || c1.serial != oldSerial {
+		t.Fatalf("first sessions used %s/%s, want %s", s1.serial, c1.serial, oldSerial)
+	}
+
+	// Revoked: the gateway closes the sessions and refuses the certificate.
+	e.gw.refuse(oldSerial)
+	close(s1.drop)
+	close(c1.drop)
+	eventually(t, "refusals of the old certificate", func() bool { return e.gw.refusalCount() >= 4 })
+
+	e.enroll(time.Hour)
+	newSerial := e.serial()
+	if s2 := e.connect(); s2.serial != newSerial {
+		t.Fatalf("connect after re-enroll used %s, want %s", s2.serial, newSerial)
+	}
+	if c2 := e.callsStream(); c2.serial != newSerial {
+		t.Fatalf("calls after re-enroll used %s, want %s", c2.serial, newSerial)
+	}
+}
+
+// Renewal swaps connections gracefully: streams open on the old connection
+// stay up, and the next stream uses the renewed certificate.
+func TestRedial_RenewalKeepsLiveStreams(t *testing.T) {
+	e := newEnv(t, true, time.Minute) // needs renewal
+	oldSerial := e.serial()
+	e.run()
+	s1 := e.connect()
+	eventually(t, "renewal", func() bool {
+		id, err := e.idst.Load()
+		return err == nil && id.Leaf.SerialNumber.String() != oldSerial
+	})
+	newSerial := e.serial()
+	select {
+	case s := <-e.gw.connects:
+		t.Fatalf("unexpected Connect (serial %s) while the first stream was up", s.serial)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := s1.st.Send(&fleetv1.GatewayMsg{Msg: &fleetv1.GatewayMsg_HelloAck{HelloAck: &fleetv1.HelloAck{}}}); err != nil {
+		t.Fatalf("first stream dropped by renewal: %v", err)
+	}
+	close(s1.drop)
+	if s2 := e.connect(); s2.serial != newSerial {
+		t.Fatalf("connect after renewal used %s, want %s", s2.serial, newSerial)
+	}
+}
+
 // --- Calls ---
 
 func (s *callsSess) call(t *testing.T, req *fleetv1.CallRequest) {
