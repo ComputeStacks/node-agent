@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"time"
@@ -59,6 +61,8 @@ type Timing struct {
 	BackoffMin     time.Duration // retry after a failed renewal (15m), doubling
 	BackoffMax     time.Duration // cap (6h)
 	RetryAfter     time.Duration // ResourceExhausted without a usable trailer (1h)
+	Watch          time.Duration // between cheap checks of server.crt on disk (30s)
+	Reprobe        time.Duration // between served-certificate probes while it differs from disk (1m)
 }
 
 func (t Timing) withDefaults() Timing {
@@ -79,6 +83,8 @@ func (t Timing) withDefaults() Timing {
 	def(&t.BackoffMin, 15*time.Minute)
 	def(&t.BackoffMax, 6*time.Hour)
 	def(&t.RetryAfter, time.Hour)
+	def(&t.Watch, 30*time.Second)
+	def(&t.Reprobe, time.Minute)
 	if t.VerifyAttempts <= 0 {
 		t.VerifyAttempts = 3
 	}
@@ -117,6 +123,8 @@ type Manager struct {
 	servedFor    string            // fingerprint of the on-disk leaf served was probed for
 	served       *x509.Certificate // what dockerd presents; nil = not known
 	probeLogged  string            // on-disk fingerprint a probe failure was logged for
+	probedAt     time.Time         // last served-certificate probe
+	diskStat     os.FileInfo       // server.crt as last examined by watch
 }
 
 // New returns a manager for d.
@@ -142,7 +150,8 @@ func New(d Deps) *Manager {
 }
 
 // Run checks at start and every Check ± CheckJitter until ctx ends or the
-// manager halts after a failed restart.
+// manager halts after a failed restart. Between checks it watches every Watch
+// for a changed certificate on disk or in dockerd (see watch).
 func (m *Manager) Run(ctx context.Context) {
 	for {
 		m.step(ctx)
@@ -150,11 +159,66 @@ func (m *Manager) Run(ctx context.Context) {
 			m.log.Error("docker certificate manager stopped after a failed dockerd restart; it stays off until the agent restarts")
 			return
 		}
-		wait := m.t.Check - m.t.CheckJitter + m.d.Jitter(2*m.t.CheckJitter+1)
-		if !sleep(ctx, wait) {
-			return
+		next := time.Now().Add(m.t.Check - m.t.CheckJitter + m.d.Jitter(2*m.t.CheckJitter+1))
+		for {
+			left := time.Until(next)
+			if !sleep(ctx, min(left, m.t.Watch)) {
+				return
+			}
+			if left <= m.t.Watch {
+				break
+			}
+			m.watch(ctx)
 		}
 	}
+}
+
+// watch notices, between checks, certificates someone else installed (an
+// operator's rollback to Vault, with dockerd restarted now or later) and
+// reports what dockerd serves soon after it changes. It only observes and
+// reports: it never writes files or restarts dockerd, whatever the switch.
+//
+// A changed server.crt (stat) is read and, if it is a different certificate
+// than the one last probed for, probed once. While the certificate dockerd
+// serves differs from the one on disk, dockerd is probed again every Reprobe
+// until it serves the disk certificate; when the two match nothing is probed.
+func (m *Manager) watch(ctx context.Context) {
+	if fi, err := os.Stat(filepath.Join(m.d.Dir, certFile)); err == nil && !sameStat(m.diskStat, fi) {
+		// Unreadable or half-written (a mismatched key) is left for the
+		// next tick or step: the stat is recorded only once it reads.
+		if disk, err := readCurrent(m.d.Dir); err == nil {
+			m.diskStat = fi
+			if fingerprint(disk) != m.servedFor {
+				m.log.Info("dockerd TLS certificate changed on disk", "issuer", issuerOf(disk), "not_after", disk.NotAfter.UTC().Format(time.RFC3339))
+				m.reportCurrent(ctx, disk)
+				return
+			}
+		}
+	}
+	if m.served == nil || fingerprint(m.served) == m.servedFor || m.d.Now().Sub(m.probedAt) < m.t.Reprobe {
+		return
+	}
+	served, err := m.probe(ctx)
+	if err != nil {
+		// Likely dockerd restarting; keep the last seen certificate.
+		m.log.Debug("cannot read the certificate dockerd serves", "error", err)
+		return
+	}
+	if fingerprint(served) == fingerprint(m.served) {
+		return
+	}
+	disk, err := readCurrent(m.d.Dir)
+	if err != nil || fingerprint(disk) != m.servedFor {
+		return // disk moved meanwhile: the next tick probes for it
+	}
+	m.served = served
+	m.log.Info("dockerd now serves a different TLS certificate", "served_issuer", issuerOf(served),
+		"served_not_after", served.NotAfter.UTC().Format(time.RFC3339), "matches_disk", fingerprint(served) == m.servedFor)
+	m.reportCurrent(ctx, disk)
+}
+
+func sameStat(a, b os.FileInfo) bool {
+	return a != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {
@@ -191,6 +255,7 @@ func (m *Manager) probe(ctx context.Context) (*x509.Certificate, error) {
 	}
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	m.probedAt = m.d.Now()
 	return m.d.Served(pctx)
 }
 
@@ -252,6 +317,9 @@ func (m *Manager) step(ctx context.Context) {
 		return
 	}
 	m.badDirLogged = false
+	// Re-send even an unchanged state every check: the gateway may have
+	// failed to store the last one.
+	m.last = nil
 	m.reportCurrent(ctx, cur)
 
 	if !m.d.Fleet.DockerCertsByAgent() {

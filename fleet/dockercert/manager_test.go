@@ -129,6 +129,7 @@ type fakeDocker struct {
 	running     map[string]Container
 	served      *x509.Certificate // what the TLS listener presents
 	probeErr    error             // TLS listener unreachable
+	probes      int               // Served calls
 }
 
 func (d *fakeDocker) LiveRestoreEnabled(context.Context) (bool, error) {
@@ -267,6 +268,7 @@ func newEnv(t *testing.T, issuer string, left time.Duration) *env {
 		Served: func(context.Context) (*x509.Certificate, error) {
 			e.docker.mu.Lock()
 			defer e.docker.mu.Unlock()
+			e.docker.probes++
 			if e.docker.probeErr != nil {
 				return nil, e.docker.probeErr
 			}
@@ -316,8 +318,8 @@ func TestSwitchOffDoesNothingButReports(t *testing.T) {
 	e.m.step(context.Background())
 	e.m.step(context.Background())
 	e.assertNothingDone()
-	if len(e.link.states) != 1 {
-		t.Fatalf("states sent = %d, want 1 (start, no change)", len(e.link.states))
+	if len(e.link.states) != 2 {
+		t.Fatalf("states sent = %d, want 2 (re-sent every check)", len(e.link.states))
 	}
 	s := e.link.last(t)
 	if s.Issuer != IssuerVault || s.Verified || s.RestartedAtUnix != 0 || s.NotAfterUnix == 0 {
@@ -668,4 +670,158 @@ func TestStartReportFollowsServedCert(t *testing.T) {
 	if s := e3.link.last(t); s.Issuer != IssuerVault || s.Verified {
 		t.Fatalf("state = %v", s)
 	}
+}
+
+func (d *fakeDocker) probeCount() int { d.mu.Lock(); defer d.mu.Unlock(); return d.probes }
+
+func (d *fakeDocker) serve(c *x509.Certificate) { d.mu.Lock(); defer d.mu.Unlock(); d.served = c }
+
+// An operator rollback: the switch goes off, Vault files are written, and
+// dockerd is restarted later. The fleet cert is reported until dockerd serves
+// the Vault one, then vault within one Reprobe; nothing is written or restarted.
+func TestWatchFollowsRollbackToVault(t *testing.T) {
+	e := newEnv(t, IssuerFleet, 60*24*time.Hour)
+	e.link.on = false
+	ctx := context.Background()
+	e.m.step(ctx)
+	e.m.watch(ctx) // records the stat; same cert as probed: no probe
+	if s := e.link.last(t); s.Issuer != IssuerFleet {
+		t.Fatalf("state = %v", s)
+	}
+	if n := e.docker.probeCount(); n != 1 {
+		t.Fatalf("probes = %d, want 1", n)
+	}
+
+	e.old = writeDir(t, e.dir, e.vault, time.Now().Add(365*24*time.Hour))
+	vault, _ := readCurrent(e.dir)
+	e.now = e.now.Add(30 * time.Second)
+	e.m.watch(ctx) // disk change: probed once, dockerd still serves fleet
+	if s := e.link.last(t); s.Issuer != IssuerFleet || s.Verified {
+		t.Fatalf("state = %v, want fleet (still served), unverified", s)
+	}
+	if n := e.docker.probeCount(); n != 2 {
+		t.Fatalf("probes = %d, want 2", n)
+	}
+	e.now = e.now.Add(30 * time.Second)
+	e.m.watch(ctx) // inside Reprobe: no probe
+	if n := e.docker.probeCount(); n != 2 {
+		t.Fatalf("probes = %d, want 2 inside the re-probe interval", n)
+	}
+	e.now = e.now.Add(30 * time.Second)
+	e.m.watch(ctx) // re-probe: still fleet
+	if n := e.docker.probeCount(); n != 3 {
+		t.Fatalf("probes = %d, want 3", n)
+	}
+	if s := e.link.last(t); s.Issuer != IssuerFleet {
+		t.Fatalf("state = %v", s)
+	}
+
+	// dockerd restarted by the operator, briefly unreachable, then Vault.
+	e.docker.mu.Lock()
+	e.docker.probeErr = errors.New("connection refused")
+	e.docker.mu.Unlock()
+	e.now = e.now.Add(time.Minute)
+	e.m.watch(ctx)
+	if s := e.link.last(t); s.Issuer != IssuerFleet {
+		t.Fatalf("state = %v, want fleet kept while unreachable", s)
+	}
+	e.docker.mu.Lock()
+	e.docker.probeErr = nil
+	e.docker.served = vault
+	e.docker.mu.Unlock()
+	e.now = e.now.Add(time.Minute)
+	e.m.watch(ctx)
+	if s := e.link.last(t); s.Issuer != IssuerVault || s.NotAfterUnix != vault.NotAfter.Unix() {
+		t.Fatalf("state = %v, want the served vault cert", s)
+	}
+
+	// Disk == served: no more probes.
+	n := e.docker.probeCount()
+	for i := 0; i < 5; i++ {
+		e.now = e.now.Add(time.Minute)
+		e.m.watch(ctx)
+	}
+	if got := e.docker.probeCount(); got != n {
+		t.Fatalf("probes %d -> %d with disk == served", n, got)
+	}
+	e.assertNothingDone()
+}
+
+func TestWatchNoProbesInSteadyState(t *testing.T) {
+	e := newEnv(t, IssuerFleet, 60*24*time.Hour)
+	ctx := context.Background()
+	e.m.step(ctx)
+	for i := 0; i < 10; i++ {
+		e.now = e.now.Add(time.Minute)
+		e.m.watch(ctx)
+	}
+	if n := e.docker.probeCount(); n != 1 {
+		t.Fatalf("probes = %d, want 1 (the start)", n)
+	}
+	// Rewriting the same certificate is no change either.
+	if err := os.WriteFile(filepath.Join(e.dir, certFile), e.old[certFile], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.m.watch(ctx)
+	if n := e.docker.probeCount(); n != 1 {
+		t.Fatalf("probes = %d after rewriting the same cert", n)
+	}
+	if e.restarts != 0 || e.fleet.n() != 0 {
+		t.Fatalf("restarts=%d renews=%d", e.restarts, e.fleet.n())
+	}
+}
+
+func TestStateResentEveryCheck(t *testing.T) {
+	e := newEnv(t, IssuerFleet, 60*24*time.Hour)
+	ctx := context.Background()
+	for i := 1; i <= 3; i++ {
+		e.m.step(ctx)
+		if len(e.link.states) != i || e.link.last(t).Issuer != IssuerFleet {
+			t.Fatalf("after %d checks: %v", i, e.link.states)
+		}
+	}
+	e.m.watch(ctx) // watch alone sends nothing unchanged
+	if len(e.link.states) != 3 {
+		t.Fatalf("watch re-sent an unchanged state: %d", len(e.link.states))
+	}
+}
+
+// Run wires watch between checks.
+func TestRunWatchesBetweenChecks(t *testing.T) {
+	e := newEnv(t, IssuerFleet, 60*24*time.Hour)
+	e.link.on = false
+	e.m.d.Now = time.Now
+	e.m.t.Check, e.m.t.CheckJitter = time.Hour, time.Millisecond
+	e.m.t.Watch, e.m.t.Reprobe = 5*time.Millisecond, 20*time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatal(what)
+	}
+	lastIssuer := func() string {
+		e.link.mu.Lock()
+		defer e.link.mu.Unlock()
+		if len(e.link.states) == 0 {
+			return ""
+		}
+		return e.link.states[len(e.link.states)-1].Issuer
+	}
+	waitFor("start report", func() bool { return lastIssuer() == IssuerFleet })
+	writeDir(t, e.dir, e.vault, time.Now().Add(365*24*time.Hour))
+	vault, _ := readCurrent(e.dir)
+	waitFor("disk change probed", func() bool { return e.docker.probeCount() >= 2 })
+	if lastIssuer() != IssuerFleet {
+		t.Fatal("reported vault while dockerd serves fleet")
+	}
+	e.docker.serve(vault)
+	waitFor("vault reported", func() bool { return lastIssuer() == IssuerVault })
 }
