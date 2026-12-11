@@ -58,7 +58,7 @@ nfpms:
     homepage: https://github.com/computestacks/node-agent
     maintainer: ComputeStacks <support@computestacks.com>
     description: ComputeStacks node agent (cs-agent).
-    license: proprietary
+    license: AGPL-3.0-only
     formats: [deb]
     bindir: /usr/bin
     # Debian-conventional name: cs-agent_<version>_<arch>.deb (version uses '~rc' for
