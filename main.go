@@ -5,6 +5,7 @@ import (
 	"cs-agent/backup"
 	"cs-agent/config"
 	"cs-agent/dbbackup"
+	"cs-agent/diskusage"
 	"cs-agent/firewall"
 	fleetclient "cs-agent/fleet/client"
 	"cs-agent/fleet/dockercert"
@@ -22,12 +23,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/viper"
 )
 
@@ -190,6 +193,10 @@ func main() {
 		wg.Add(1)
 		go func() { defer wg.Done(); storeBackup.runner.Run(ctx) }()
 	}
+	// Container writable-layer metric. Off unless metrics.textfile_dir is set;
+	// any setup error leaves it off. Not watched: a stalled scanner must not
+	// restart the agent (the metric file carries its own freshness timestamp).
+	diskPath, closeDiskUsage := startDiskUsage(ctx, &wg)
 	staleHold := time.Duration(viper.GetInt("maintenance.stale_hold_hours")) * time.Hour
 	wg.Add(1)
 	go func() { defer wg.Done(); maintenance.Watch(ctx, st, staleHold) }()
@@ -253,6 +260,7 @@ func main() {
 	log.New().Info("Agent Configuration", "environment", config.ReleaseEnvironment())
 	log.New().Info("Agent Configuration", "backupWorkers", viper.GetInt("queue.numworkers")+1)
 	log.New().Info("Agent Configuration", "backingFS", currentBackupMethod())
+	log.New().Info("Agent Configuration", "diskUsageTextfileEnabled", diskPath != "", "diskUsageTextfile", diskPath)
 
 	// Ordered shutdown. On SIGTERM/SIGINT:
 	//  1. Shut the HTTP DOWN surface and the fleet streams first (drain in-flight
@@ -286,6 +294,7 @@ func main() {
 
 	cancel()
 	waitWorkers(&wg, 25*time.Second)
+	closeDiskUsage()
 
 	if err := st.Close(); err != nil {
 		log.New().Warn("control store close", "error", err)
@@ -422,6 +431,54 @@ func buildStoreBackup(st *store.Store) storeBackupHandle {
 		return fail(err)
 	}
 	return storeBackupHandle{runner: runner}
+}
+
+// startDiskUsage starts the container writable-layer scanner and its textfile
+// writer under ctx and wg when metrics.textfile_dir is set. It returns the
+// file path (empty when the feature is off) and a func that closes the Docker
+// and containerd clients; call it after the loops have stopped. Setup errors
+// are logged and reported, and leave the feature off; never fatal.
+func startDiskUsage(ctx context.Context, wg *sync.WaitGroup) (string, func()) {
+	noop := func() {}
+	dir := viper.GetString("metrics.textfile_dir")
+	if dir == "" {
+		return "", noop
+	}
+	interval := viper.GetDuration("metrics.writable_scan_interval")
+	if interval < time.Minute {
+		log.New().Warn("metrics.writable_scan_interval below the 1m minimum; using 1m", "configured", interval.String())
+		interval = time.Minute
+	}
+	fail := func(err error) (string, func()) {
+		log.New().Error("Container disk usage metric disabled", "error", err.Error())
+		sentry.CaptureException(err)
+		return "", noop
+	}
+	dk, err := diskusage.NewDocker(viper.GetString("docker.version"))
+	if err != nil {
+		return fail(err)
+	}
+	cd, err := diskusage.NewContainerd(viper.GetString("metrics.containerd_socket"), viper.GetString("metrics.containerd_namespace"))
+	if err != nil {
+		_ = dk.Close()
+		return fail(err)
+	}
+	scanner := diskusage.NewScanner(dk, dk, cd, interval, log.New())
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(diskusage.NewCollector(scanner))
+	path := filepath.Join(dir, "cs_agent_container_writable.prom")
+
+	wg.Add(1)
+	go func() { defer wg.Done(); scanner.Run(ctx) }()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		diskusage.RunWriter(ctx, path, registry, scanner.FirstPassDone(), time.Minute, scanner.CountError, log.New())
+	}()
+	return path, func() {
+		_ = dk.Close()
+		_ = cd.Close()
+	}
 }
 
 // validateStoreBackupS3 checks the effective store.backup.s3 settings. Messages

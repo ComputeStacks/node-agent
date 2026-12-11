@@ -65,8 +65,40 @@ Notable settings:
   `metadata.internal:8500`. Because the agent binds `:8500`, Consul's HTTP listener moves
   to `:8502` on upgraded nodes (see the CHANGELOG upgrade steps).
 * `metadata.admin_token_hash` — sha256 of the per-node admin bearer the controller uses.
+* `metrics.textfile_dir` — directory for the container writable-layer metric (off while
+  empty; see [Container disk usage metric](#container-disk-usage-metric)). Related keys:
+  `metrics.writable_scan_interval` (default `15m`), `metrics.containerd_socket` (default
+  `/run/containerd/containerd.sock`) and `metrics.containerd_namespace` (default `moby`).
 * `backups.*` — borg schedule, encryption key, and the SSH/NFS backup repo.
 * `backups.export.s3` — S3 target for backup export (inert until `bucket` is set).
+
+## Container disk usage metric
+
+The agent can export the size of each container's writable layer, meaning the files written
+inside the container outside its volumes, as Prometheus metrics for node_exporter's textfile
+collector:
+
+* `cs_container_writable_bytes` and `cs_container_writable_inodes`, labeled `name`,
+  `container_label_com_computestacks_service_id` and
+  `container_label_com_computestacks_deployment_id`.
+* `cs_container_writable_scan_supported`, `cs_container_writable_scan_containers`,
+  `cs_container_writable_scan_last_completed_timestamp_seconds`,
+  `cs_container_writable_scan_errors_total` and
+  `cs_container_writable_scan_measure_seconds_total` describe the scanner itself.
+
+It only works with Docker's containerd image store. On other storage drivers (for example
+overlay2) the file contains only `cs_container_writable_scan_supported 0`.
+
+To enable it, set `metrics.textfile_dir` in `agent.yml` and start node_exporter with
+`--collector.textfile.directory=<same dir>`. The agent writes
+`cs_agent_container_writable.prom` there, replacing it atomically once a minute.
+
+Containers are measured one at a time, spread over `metrics.writable_scan_interval`
+(default `15m`, minimum `1m`), so the load stays low. The first file of each agent process is
+written after its first full pass; until then node_exporter keeps serving the previous file.
+
+When you disable the feature, delete the file. node_exporter keeps serving the last values it
+read until the file is removed.
 
 ## Service management
 

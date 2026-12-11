@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**No migrations.**
+
+- [FEATURE] Container writable-layer size metric. The agent can export
+  `cs_container_writable_bytes` and `cs_container_writable_inodes` per container (the files
+  written inside a container outside its volumes) to a node_exporter textfile, measured one
+  container at a time over `metrics.writable_scan_interval` (default `15m`). Off unless
+  `metrics.textfile_dir` is set; requires Docker's containerd image store (other storage
+  drivers report `cs_container_writable_scan_supported 0`). See the README.
+
 ## v3.8.1
 
 Patch release. **No migrations.**

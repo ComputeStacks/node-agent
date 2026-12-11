@@ -71,6 +71,15 @@ func ConfigureApp() {
 	viper.SetDefault("metadata.admin_token_hash", "")
 	viper.SetDefault("metadata.max_body_bytes", 10485760) // 10 MiB
 
+	// Container writable-layer size metric, written as a node_exporter textfile.
+	// Off while textfile_dir is empty. writable_scan_interval is the time one
+	// full pass over the containers is spread across (values under 1m are
+	// raised to 1m). The socket and namespace are Docker's containerd store.
+	viper.SetDefault("metrics.textfile_dir", "")
+	viper.SetDefault("metrics.writable_scan_interval", "15m")
+	viper.SetDefault("metrics.containerd_socket", "/run/containerd/containerd.sock")
+	viper.SetDefault("metrics.containerd_namespace", "moby")
+
 	// Node maintenance mode: warn (log + Sentry, hourly) about a maintenance
 	// hold older than this many hours. 0 disables the warning.
 	viper.SetDefault("maintenance.stale_hold_hours", 12)
