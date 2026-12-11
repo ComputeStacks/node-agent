@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"cs-agent/fleet/identity"
 	"cs-agent/fleet/pki"
 	fleetv1 "cs-agent/proto/fleet/v1"
 
@@ -81,6 +82,7 @@ func (s *Server) TLSConfig() *tls.Config {
 func (s *Server) GRPCServer(opts ...grpc.ServerOption) *grpc.Server {
 	opts = append([]grpc.ServerOption{
 		grpc.Creds(credentials.NewTLS(s.TLSConfig())),
+		grpc.MaxRecvMsgSize(identity.MaxMessageBytes),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 10 * time.Second}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second, PermitWithoutStream: true}),
 		grpc.UnaryInterceptor(s.unaryAuth),

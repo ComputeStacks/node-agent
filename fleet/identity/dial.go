@@ -76,6 +76,8 @@ func Dial(ctx context.Context, address, serverName string, st *Store, rl *Reload
 	}
 	return grpc.NewClient(address,
 		grpc.WithTransportCredentials(credentials.NewTLS(cfg)),
+		// Relayed admin calls carry up to the admin API's 10 MiB body.
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxMessageBytes)),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:                keepaliveTime,
 			Timeout:             keepaliveTimeout,
@@ -83,6 +85,11 @@ func Dial(ctx context.Context, address, serverName string, st *Store, rl *Reload
 		}),
 	)
 }
+
+// MaxMessageBytes is the largest gRPC message either side accepts: room for a
+// 10 MiB admin request or response body plus framing, and for a full
+// changelog batch.
+const MaxMessageBytes = 16 << 20
 
 // RenewIdentity replaces the node identity: a new key and CSR, Renew
 // (NODE_IDENTITY) over the mTLS connection c, Save, then rl.Reload. The

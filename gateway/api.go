@@ -24,9 +24,9 @@ const (
 	MaxCallTimeout     = 60 * time.Second
 )
 
-// maxCallRequestBytes bounds the JSON body of a call request (base64 of a
-// body under gRPC's 4 MiB message limit, plus headers).
-const maxCallRequestBytes = 6 << 20
+// maxCallRequestBytes bounds the JSON body of a call request: base64 of a
+// body up to the admin API's 10 MiB limit, plus headers.
+const maxCallRequestBytes = 15 << 20
 
 var allowedMethods = map[string]bool{
 	http.MethodGet: true, http.MethodPost: true, http.MethodPut: true,
