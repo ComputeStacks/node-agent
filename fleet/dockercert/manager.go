@@ -571,7 +571,7 @@ func (m *Manager) restart(ctx context.Context, keyPEM []byte, v *validated, log 
 		log.Info("containers not deployed by the controller changed across the restart (host services restarted by their own units)", "differences", others)
 	}
 	if verified {
-		log.Info("dockerd restarted with the renewed certificate; all running containers unchanged", "containers", len(before))
+		log.Info("dockerd restarted with the renewed certificate; all controller-deployed containers unchanged", "containers", len(before))
 		return
 	}
 	log.Error("dockerd restarted with the renewed certificate, but running containers CHANGED across the restart", "differences", diffs)
