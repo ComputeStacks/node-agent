@@ -90,7 +90,7 @@ func (l *Listener) Run(ctx context.Context) {
 
 // session runs one connection until it fails.
 func (l *Listener) session(ctx context.Context, connected func()) error {
-	conn, err := pgx.Connect(ctx, l.connString)
+	conn, err := pgx.Connect(ctx, connURL(l.connString))
 	if err != nil {
 		return err
 	}

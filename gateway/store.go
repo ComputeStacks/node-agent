@@ -60,7 +60,7 @@ type Store struct {
 
 // OpenStore connects a pool to databaseURL and checks it with a ping.
 func OpenStore(ctx context.Context, databaseURL string) (*Store, error) {
-	cfg, err := pgxpool.ParseConfig(databaseURL)
+	cfg, err := pgxpool.ParseConfig(poolURL(databaseURL))
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}
