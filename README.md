@@ -87,7 +87,8 @@ collector:
   `cs_container_writable_scan_measure_seconds_total` describe the scanner itself.
 
 It only works with Docker's containerd image store. On other storage drivers (for example
-overlay2) the file contains only `cs_container_writable_scan_supported 0`.
+overlay2) the file contains only the scanner health metrics, with `cs_container_writable_scan_supported 0`
+and no per-container series.
 
 To enable it, set `metrics.textfile_dir` in `agent.yml` and start node_exporter with
 `--collector.textfile.directory=<same dir>`. The agent writes

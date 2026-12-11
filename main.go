@@ -445,7 +445,11 @@ func startDiskUsage(ctx context.Context, wg *sync.WaitGroup) (string, func()) {
 		return "", noop
 	}
 	interval := viper.GetDuration("metrics.writable_scan_interval")
-	if interval < time.Minute {
+	if interval < time.Second {
+		// Unparseable or unitless (e.g. "900" reads as nanoseconds): keep the default pace.
+		log.New().Warn("metrics.writable_scan_interval is not a valid duration such as \"15m\"; using 15m", "configured", viper.GetString("metrics.writable_scan_interval"))
+		interval = 15 * time.Minute
+	} else if interval < time.Minute {
 		log.New().Warn("metrics.writable_scan_interval below the 1m minimum; using 1m", "configured", interval.String())
 		interval = time.Minute
 	}
