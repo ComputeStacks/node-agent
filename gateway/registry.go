@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -17,9 +18,24 @@ type sessionKey struct {
 	kind   string
 }
 
+// SessionCert is the client certificate a session authenticated with.
+type SessionCert struct {
+	Serial   string    // lowercase hex, the fleet_certificates.serial form
+	NotAfter time.Time // zero when unknown: the session never expires by clock
+}
+
 type session struct {
 	id     string
+	cert   SessionCert
 	cancel func()
+}
+
+// LiveSession describes a registered session.
+type LiveSession struct {
+	NodeID int64
+	Kind   string
+	ID     string
+	Cert   SessionCert
 }
 
 // Registry tracks the live stream of each kind per node. One stream per
@@ -34,14 +50,15 @@ func NewRegistry() *Registry {
 	return &Registry{sessions: map[sessionKey]session{}}
 }
 
-// Register records a stream and returns its session ID. cancel ends the
-// stream; it is called when a newer stream replaces it or the node is closed.
-func (r *Registry) Register(nodeID int64, kind string, cancel func()) string {
+// Register records a stream authenticated with cert and returns its session
+// ID. cancel ends the stream; it is called when a newer stream replaces it
+// or the session is closed.
+func (r *Registry) Register(nodeID int64, kind string, cert SessionCert, cancel func()) string {
 	id := uuid.NewString()
 	k := sessionKey{nodeID, kind}
 	r.mu.Lock()
 	old, had := r.sessions[k]
-	r.sessions[k] = session{id: id, cancel: cancel}
+	r.sessions[k] = session{id: id, cert: cert, cancel: cancel}
 	r.mu.Unlock()
 	if had && old.cancel != nil {
 		old.cancel()
@@ -59,12 +76,15 @@ func (r *Registry) Unregister(nodeID int64, kind, sessionID string) {
 	r.mu.Unlock()
 }
 
-// CloseNode cancels and removes every session of the node.
-func (r *Registry) CloseNode(nodeID int64) {
+// closeWhere cancels and removes every session match selects, and returns
+// them. Cancels run after the lock is released.
+func (r *Registry) closeWhere(match func(sessionKey, session) bool) []LiveSession {
+	var closed []LiveSession
 	var cancels []func()
 	r.mu.Lock()
 	for k, s := range r.sessions {
-		if k.nodeID == nodeID {
+		if match(k, s) {
+			closed = append(closed, LiveSession{NodeID: k.nodeID, Kind: k.kind, ID: s.id, Cert: s.cert})
 			cancels = append(cancels, s.cancel)
 			delete(r.sessions, k)
 		}
@@ -75,6 +95,44 @@ func (r *Registry) CloseNode(nodeID int64) {
 			c()
 		}
 	}
+	return closed
+}
+
+// CloseNode cancels and removes every session of the node.
+func (r *Registry) CloseNode(nodeID int64) []LiveSession {
+	return r.closeWhere(func(k sessionKey, _ session) bool { return k.nodeID == nodeID })
+}
+
+// CloseNodeExcept cancels and removes every session of the node not
+// authenticated with keepSerial.
+func (r *Registry) CloseNodeExcept(nodeID int64, keepSerial string) []LiveSession {
+	return r.closeWhere(func(k sessionKey, s session) bool {
+		return k.nodeID == nodeID && s.cert.Serial != keepSerial
+	})
+}
+
+// CloseSerial cancels and removes every session authenticated with serial.
+func (r *Registry) CloseSerial(serial string) []LiveSession {
+	return r.closeWhere(func(_ sessionKey, s session) bool { return s.cert.Serial == serial })
+}
+
+// CloseSession cancels and removes the session if it is still the current
+// one for its node and kind, and reports whether it did.
+func (r *Registry) CloseSession(ls LiveSession) bool {
+	return len(r.closeWhere(func(k sessionKey, s session) bool {
+		return k.nodeID == ls.NodeID && k.kind == ls.Kind && s.id == ls.ID
+	})) > 0
+}
+
+// Sessions returns a snapshot of the registered sessions.
+func (r *Registry) Sessions() []LiveSession {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]LiveSession, 0, len(r.sessions))
+	for k, s := range r.sessions {
+		out = append(out, LiveSession{NodeID: k.nodeID, Kind: k.kind, ID: s.id, Cert: s.cert})
+	}
+	return out
 }
 
 // Connected reports whether the node has a live session of kind.

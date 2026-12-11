@@ -96,14 +96,21 @@ func (s *Server) GRPCServer(opts ...grpc.ServerOption) *grpc.Server {
 type nodeCtxKey struct{}
 
 type nodeIdent struct {
-	id     int64
-	serial string
+	id       int64
+	serial   string
+	notAfter time.Time
 }
 
 // NodeFromContext returns the authenticated node of an RPC.
 func NodeFromContext(ctx context.Context) (nodeID int64, serial string, ok bool) {
 	n, ok := ctx.Value(nodeCtxKey{}).(nodeIdent)
 	return n.id, n.serial, ok
+}
+
+// sessionCertFromContext returns the certificate an RPC authenticated with.
+func sessionCertFromContext(ctx context.Context) SessionCert {
+	n, _ := ctx.Value(nodeCtxKey{}).(nodeIdent)
+	return SessionCert{Serial: n.serial, NotAfter: n.notAfter}
 }
 
 // noAuth lists methods that need no client certificate.
@@ -146,7 +153,7 @@ func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 	if !pol.Active {
 		return nil, status.Error(codes.PermissionDenied, "node is not active")
 	}
-	return context.WithValue(ctx, nodeCtxKey{}, nodeIdent{id: nodeID, serial: serial}), nil
+	return context.WithValue(ctx, nodeCtxKey{}, nodeIdent{id: nodeID, serial: serial, notAfter: leaf.NotAfter}), nil
 }
 
 func (s *Server) unaryAuth(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
@@ -223,8 +230,13 @@ func (s *Server) Enroll(ctx context.Context, req *fleetv1.EnrollRequest) (*fleet
 		s.Log.Error("enroll: failed", "peer", ip, "err", err)
 		return nil, status.Error(codes.Internal, "enrollment failed")
 	}
-	if len(revoked) > 0 {
-		s.Registry.CloseNode(nodeID)
+	// Every earlier identity of the node is now revoked: close each session
+	// not holding the new one (none can yet). The fleet_revoke notifications
+	// close by serial too, so a session the agent opens with the new identity
+	// before they arrive stays open.
+	for _, ls := range s.Registry.CloseNodeExcept(nodeID, SerialHex(iss.Serial)) {
+		s.Log.Info("enroll: closed session of earlier identity", "node", nodeID, "stream", ls.Kind,
+			"session", ls.ID, "serial", ls.Cert.Serial)
 	}
 	s.Log.Info("enroll: node enrolled", "node", nodeID, "serial", SerialHex(iss.Serial),
 		"revoked", revoked, "peer", ip, "agent_version", req.GetAgentVersion())

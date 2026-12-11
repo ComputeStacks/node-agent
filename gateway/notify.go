@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,25 +30,36 @@ type Listener struct {
 	onReconnect []func()
 	kick        context.CancelFunc // interrupts the wait so new channels get LISTENed
 	listening   map[string]bool
+
+	sweeper    *sweeper
+	sweepEvery time.Duration // periodic session re-check; <= 0 disables it
 }
 
 // NewListener returns a Listener for connString. It subscribes to
-// fleet_revoke and closes the revoked certificate's node sessions.
+// fleet_revoke and closes the sessions authenticated with the revoked
+// certificate. Notifications can be lost, so it also re-checks every live
+// session's certificate after each (re)LISTEN and every sweepInterval while
+// it runs (see sweep.go).
 func NewListener(connString string, store *Store, reg *Registry, log *slog.Logger) *Listener {
-	l := &Listener{connString: connString, log: log, subs: map[string][]func(string){}}
+	l := &Listener{
+		connString: connString,
+		log:        log,
+		subs:       map[string][]func(string){},
+		sweeper:    newSweeper(store, reg, log),
+		sweepEvery: sweepInterval,
+	}
 	l.Subscribe(revokeChannel, func(serial string) {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			nodeID, err := store.NodeForSerial(ctx, serial)
-			if err != nil {
-				log.Error("revoke notification: node lookup failed", "serial", serial, "err", err)
-				return
-			}
-			log.Info("revoke notification: closing node sessions", "node", nodeID, "serial", serial)
-			reg.CloseNode(nodeID)
-		}()
+		serial = strings.ToLower(serial)
+		closed := reg.CloseSerial(serial)
+		for _, ls := range closed {
+			log.Info("revoke notification: closed session", "node", ls.NodeID, "stream", ls.Kind,
+				"session", ls.ID, "serial", serial)
+		}
+		if len(closed) == 0 {
+			log.Debug("revoke notification: no session holds the serial", "serial", serial)
+		}
 	})
+	l.OnReconnect(func() { go l.sweeper.sweep(context.Background(), "listen") })
 	return l
 }
 
@@ -72,6 +84,9 @@ func (l *Listener) OnReconnect(fn func()) {
 
 // Run listens until ctx ends.
 func (l *Listener) Run(ctx context.Context) {
+	if l.sweeper != nil && l.sweepEvery > 0 {
+		go l.sweeper.run(ctx, l.sweepEvery)
+	}
 	backoff := listenBackoffMin
 	for ctx.Err() == nil {
 		err := l.session(ctx, func() { backoff = listenBackoffMin })

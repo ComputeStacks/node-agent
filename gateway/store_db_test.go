@@ -113,9 +113,11 @@ func TestRevokeNotifiesAndClosesSessions(t *testing.T) {
 		t.Fatal("listener never connected")
 	}
 
-	closed := make(chan struct{})
-	reg.Register(node, SessionConnect, func() { close(closed) })
-	reg.Register(other, SessionConnect, func() { t.Error("other node closed") })
+	// fleet_revoke closes by serial: both of node's sessions, not other's.
+	closed, closedCalls := make(chan struct{}), make(chan struct{})
+	reg.Register(node, SessionConnect, SessionCert{Serial: SerialHex(a.Serial)}, func() { close(closed) })
+	reg.Register(node, SessionCalls, SessionCert{Serial: SerialHex(b.Serial)}, func() { close(closedCalls) })
+	reg.Register(other, SessionConnect, SessionCert{Serial: SerialHex(c.Serial)}, func() { t.Error("other node closed") })
 
 	serials, err := s.RevokeNodeIdentities(ctx, node, "test")
 	if err != nil || len(serials) != 2 {
@@ -125,6 +127,11 @@ func TestRevokeNotifiesAndClosesSessions(t *testing.T) {
 	case <-closed:
 	case <-ctx.Done():
 		t.Fatal("session not closed by fleet_revoke")
+	}
+	select {
+	case <-closedCalls:
+	case <-ctx.Done():
+		t.Fatal("calls session not closed by fleet_revoke")
 	}
 	for iss, want := range map[*pki.Issued]bool{a: true, b: true, c: false} {
 		got, err := s.SerialRevoked(ctx, SerialHex(iss.Serial))

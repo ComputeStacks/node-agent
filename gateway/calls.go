@@ -80,7 +80,7 @@ func (s *Server) Calls(stream fleetv1.Fleet_CallsServer) error {
 		slots:   make(chan struct{}, MaxCallsInFlight),
 		pending: map[string]chan *fleetv1.CallResponse{},
 	}
-	cs.sessionID = s.Registry.Register(nodeID, SessionCalls, cancel)
+	cs.sessionID = s.Registry.Register(nodeID, SessionCalls, sessionCertFromContext(stream.Context()), cancel)
 	log := s.Log.With("node", nodeID, "stream", "calls", "session", cs.sessionID)
 	s.live.putCalls(cs)
 	defer func() {

@@ -86,7 +86,7 @@ func TestEnrollEndToEnd(t *testing.T) {
 	// Re-enrollment revokes the earlier identities and closes the node's
 	// sessions; the new identity works.
 	closed := make(chan struct{})
-	srv.Registry.Register(node, SessionConnect, func() { close(closed) })
+	srv.Registry.Register(node, SessionConnect, SessionCert{Serial: SerialHex(rl.SerialNumber)}, func() { close(closed) })
 	insertToken(t, s, node, "tok-2", time.Hour)
 	resp2, key2, err := enroll(t, anon, "tok-2")
 	if err != nil {

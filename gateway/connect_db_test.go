@@ -20,6 +20,7 @@ type connectEnv struct {
 	cas   *CAs
 	srv   *Server
 	addr  string
+	l     *Listener
 	ready chan struct{} // receives after each (re)LISTEN
 }
 
@@ -31,6 +32,7 @@ func newConnectEnv(t *testing.T) *connectEnv {
 	srv, addr := startServer(t, cas, s, s, time.Minute)
 	e := &connectEnv{t: t, s: s, cas: cas, srv: srv, addr: addr, ready: make(chan struct{}, 8)}
 	l := NewListener(os.Getenv("FLEET_TEST_DATABASE_URL"), s, srv.Registry, discardLog())
+	e.l = l
 	srv.AttachListener(l)
 	l.OnReconnect(func() { e.ready <- struct{}{} })
 	ctx, cancel := context.WithCancel(context.Background())

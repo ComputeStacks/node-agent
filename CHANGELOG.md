@@ -23,6 +23,12 @@ are removed.
   and as the container image `ghcr.io/computestacks/fleet-gateway`. `cs-gateway ca` carries the
   certificate authority ceremony commands (`init-root`, `new-intermediate`, `sign-intermediate`,
   `verify`).
+- [FEATURE] `cs-gateway` re-checks the certificate of every open node session about once a minute
+  and whenever its database notification connection reconnects, and closes sessions whose
+  certificate is revoked, expired, or unknown. Revocation notifications remain the fast path; the
+  re-check covers notifications missed while the connection was down. Revoking a certificate
+  closes only the sessions that authenticated with it, so a re-enrolled node keeps the session it
+  opened with its new identity.
 - [CHANGE] Backup results now include `archive_name`, the name of the archive the backup wrote.
 - [CHANGE] New config under `fleet:` (`address`, `server_name`, `dir`, `root`, `docker_certs_dir`,
   `docker_restart_cmd`, `docker_dropin_dir`, `docker_tls_addr`). An empty `fleet.address` disables

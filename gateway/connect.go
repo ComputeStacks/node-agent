@@ -135,7 +135,7 @@ func (s *Server) Connect(stream fleetv1.Fleet_ConnectServer) error {
 		ctx:      ctx,
 		cancel:   cancel,
 	}
-	cs.sessionID = s.Registry.Register(nodeID, SessionConnect, cancel)
+	cs.sessionID = s.Registry.Register(nodeID, SessionConnect, sessionCertFromContext(stream.Context()), cancel)
 	defer s.Registry.Unregister(nodeID, SessionConnect, cs.sessionID)
 	log = log.With("session", cs.sessionID, "instance", cs.instance)
 

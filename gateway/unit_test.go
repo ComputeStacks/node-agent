@@ -77,11 +77,11 @@ func TestRegistry(t *testing.T) {
 	canceled := map[string]int{}
 	cancel := func(name string) func() { return func() { canceled[name]++ } }
 
-	a := r.Register(1, SessionConnect, cancel("a"))
+	a := r.Register(1, SessionConnect, SessionCert{Serial: "a"}, cancel("a"))
 	if !r.Connected(1, SessionConnect) || r.Connected(1, SessionCalls) {
 		t.Fatal("connected state")
 	}
-	b := r.Register(1, SessionConnect, cancel("b"))
+	b := r.Register(1, SessionConnect, SessionCert{Serial: "b"}, cancel("b"))
 	if canceled["a"] != 1 || canceled["b"] != 0 {
 		t.Fatalf("replace: %v", canceled)
 	}
@@ -89,8 +89,8 @@ func TestRegistry(t *testing.T) {
 	if !r.Connected(1, SessionConnect) {
 		t.Fatal("stale unregister removed current session")
 	}
-	r.Register(1, SessionCalls, cancel("c"))
-	r.Register(2, SessionCalls, cancel("d"))
+	r.Register(1, SessionCalls, SessionCert{Serial: "c"}, cancel("c"))
+	r.Register(2, SessionCalls, SessionCert{Serial: "d"}, cancel("d"))
 	r.CloseNode(1)
 	if canceled["b"] != 1 || canceled["c"] != 1 || canceled["d"] != 0 {
 		t.Fatalf("close: %v", canceled)

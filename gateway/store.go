@@ -226,6 +226,32 @@ func (s *Store) SerialRevoked(ctx context.Context, serial string) (bool, error) 
 	return revoked, err
 }
 
+// SerialsRevoked reports, for each of serials the gateway recorded, whether
+// it is revoked (any row with the serial revoked counts). A serial missing
+// from the result was never recorded and, as in SerialRevoked, counts as
+// revoked.
+func (s *Store) SerialsRevoked(ctx context.Context, serials []string) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT serial, bool_or(revoked_at IS NOT NULL)
+		  FROM fleet_certificates
+		 WHERE serial = ANY($1::varchar[])
+		 GROUP BY serial`, serials)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(serials))
+	var serial string
+	var revoked bool
+	_, err = pgx.ForEachRow(rows, []any{&serial, &revoked}, func() error {
+		out[serial] = revoked
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeForSerial returns the node a certificate was issued to.
 func (s *Store) NodeForSerial(ctx context.Context, serial string) (int64, error) {
 	var nodeID *int64
