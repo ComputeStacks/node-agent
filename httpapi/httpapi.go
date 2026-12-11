@@ -222,17 +222,34 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 // routes registers every handler using Go 1.22 method+path patterns. {path...}
 // is a trailing wildcard captured with r.PathValue("path").
+//
+// Before removing a route: callers are not all in public code. Container images
+// and hosting layers built on the platform call the customer routes from inside
+// tenant containers, and a container keeps the endpoint URL it was created with
+// until it is recreated. Silence in this repo and in the controller is not proof
+// a route is unused (v3.8.0 removed the admin db read on that assumption; v3.8.1
+// restored it).
 func (s *Server) routes() {
 	// --- Customer (tenant Bearer; project derived from the token) ---
+	// Known callers: in-container state sync writes the application's inventory
+	// (e.g. installed plugins, themes, users) with PUT /v1/db/..., which the
+	// controller reads back through the admin db read; in-container scripts read
+	// GET /v1/managed/metadata at startup and on refresh (mail configuration,
+	// malware-scanner node identity).
 	s.mux.HandleFunc("GET /v1/db/{path...}", s.requireCustomer(s.handleCustomerDBGet))
 	s.mux.HandleFunc("PUT /v1/db/{path...}", s.requireCustomer(s.handleCustomerDBPut))
 	s.mux.HandleFunc("DELETE /v1/db/{path...}", s.requireCustomer(s.handleCustomerDBDelete))
 	s.mux.HandleFunc("GET /v1/managed/{path...}", s.requireCustomer(s.handleCustomerManagedGet))
 
 	// --- Container actions (tenant Bearer; project stamped from the token) ---
+	// Known caller: in-container application plugins requesting platform work,
+	// e.g. a cdn_purge after a cache flush. action_type is deliberately not
+	// validated here; the consumer of the changelog interprets it.
 	s.mux.HandleFunc("POST /v1/actions", s.requireCustomer(s.handleActionCreate))
 
 	// --- Legacy monarx shim; identity is the Bearer, not {token} ---
+	// Still reachable by containers created before the controller switched their
+	// metadata URL to /v1/managed/metadata; keep it until those are recreated.
 	s.mux.HandleFunc("GET /v1/kv/projects/{token}/metadata", s.requireCustomer(s.handleShimMetadata))
 
 	// --- Controller pull channel for the changelog (per-node admin Bearer) ---
