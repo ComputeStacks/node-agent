@@ -85,7 +85,14 @@ func (w *sweeper) sweep(ctx context.Context, trigger string) []staleSession {
 		if !w.reg.CloseSession(st.LiveSession) {
 			continue // already gone or replaced
 		}
-		w.log.Warn("session sweep: closed session", "trigger", trigger, "node", st.NodeID,
+		level := slog.LevelWarn
+		if st.reason == staleExpired {
+			// Expected once per certificate lifetime: after a renewal the
+			// agent keeps its open streams on the old certificate until it
+			// expires, then reconnects with the new one.
+			level = slog.LevelInfo
+		}
+		w.log.Log(ctx, level, "session sweep: closed session", "trigger", trigger, "node", st.NodeID,
 			"stream", st.Kind, "session", st.ID, "serial", st.Cert.Serial, "reason", st.reason)
 		closed = append(closed, st)
 	}
