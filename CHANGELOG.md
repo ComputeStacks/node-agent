@@ -18,7 +18,7 @@ are removed.
 - [FEATURE] Agent-managed dockerd TLS certificates (opt-in per node, set from the controller).
   The agent renews the node's docker server certificate itself. It restarts dockerd to load a new
   one only when `live-restore` is enabled, the node is quiet, and at least 24 hours have passed
-  since its last restart, then verifies the running containers are unchanged.
+  since its last restart, then verifies the containers the controller deployed are unchanged.
 - [FEATURE] `cs-gateway`, the controller-side gateway, ships as a binary in the release archives
   and as the container image `ghcr.io/computestacks/fleet-gateway`. `cs-gateway ca` carries the
   certificate authority ceremony commands (`init-root`, `new-intermediate`, `sign-intermediate`,

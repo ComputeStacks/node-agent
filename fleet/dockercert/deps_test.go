@@ -45,7 +45,7 @@ func fakeDockerd(t *testing.T, liveRestore bool) string {
 		case p == "/info":
 			json.NewEncoder(w).Encode(map[string]any{"LiveRestoreEnabled": liveRestore})
 		case p == "/containers/json":
-			json.NewEncoder(w).Encode([]map[string]any{{"Id": "c1", "State": "running"}, {"Id": "gone", "State": "running"}, {"Id": "c2", "State": "running"}})
+			json.NewEncoder(w).Encode([]map[string]any{{"Id": "c1", "State": "running", "Labels": map[string]string{ManagedLabel: "7"}}, {"Id": "gone", "State": "running"}, {"Id": "c2", "State": "running"}})
 		case p == "/containers/c1/json":
 			json.NewEncoder(w).Encode(map[string]any{"Id": "c1", "State": map[string]any{"Running": true, "Pid": 4242, "StartedAt": "2026-12-01T00:00:00.1Z"}})
 		case p == "/containers/c2/json":
@@ -75,7 +75,7 @@ func TestDockerAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got["c1"] != (Container{Pid: 4242, StartedAt: "2026-12-01T00:00:00.1Z"}) {
+	if len(got) != 1 || got["c1"] != (Container{Pid: 4242, StartedAt: "2026-12-01T00:00:00.1Z", Managed: true}) {
 		t.Fatalf("running = %v", got)
 	}
 	off, err := DockerAPI{Host: fakeDockerd(t, false), Version: "1.44"}.LiveRestoreEnabled(ctx)

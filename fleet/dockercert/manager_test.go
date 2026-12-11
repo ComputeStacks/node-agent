@@ -230,7 +230,7 @@ func newEnv(t *testing.T, issuer string, left time.Duration) *env {
 	e := &env{
 		t: t, dir: t.TempDir(), vault: sharedVault, fleetCA: sharedFleet,
 		link:   &fakeLink{on: true},
-		docker: &fakeDocker{liveRestore: true, running: map[string]Container{"aaaaaaaaaaaaaaaa": {Pid: 100, StartedAt: "t1"}, "bbbb": {Pid: 200, StartedAt: "t2"}}},
+		docker: &fakeDocker{liveRestore: true, running: map[string]Container{"aaaaaaaaaaaaaaaa": {Pid: 100, StartedAt: "t1", Managed: true}, "bbbb": {Pid: 200, StartedAt: "t2", Managed: true}, "sys": {Pid: 300, StartedAt: "t3"}}},
 		quiet:  true,
 		now:    time.Now(),
 	}
@@ -418,7 +418,7 @@ func TestMigrationFromVault(t *testing.T) {
 func TestVerifyFailsWhenStartedAtChanges(t *testing.T) {
 	e := newEnv(t, IssuerVault, 365*24*time.Hour)
 	e.onRestart = func(_ int, d *fakeDocker) {
-		d.running["bbbb"] = Container{Pid: 200, StartedAt: "t2-restarted"}
+		d.running["bbbb"] = Container{Pid: 200, StartedAt: "t2-restarted", Managed: true}
 	}
 	e.m.step(context.Background())
 	if e.restarts != 1 {
@@ -442,6 +442,18 @@ func TestVerifyFailsWhenContainerGone(t *testing.T) {
 	e.m.step(context.Background())
 	if e.link.last(t).Verified {
 		t.Fatal("verified with a container gone")
+	}
+}
+
+func TestVerifyIgnoresHostServiceContainers(t *testing.T) {
+	e := newEnv(t, IssuerVault, 365*24*time.Hour)
+	e.onRestart = func(_ int, d *fakeDocker) {
+		delete(d.running, "sys")
+		d.running["sys2"] = Container{Pid: 301, StartedAt: "t4"}
+	}
+	e.m.step(context.Background())
+	if !e.link.last(t).Verified {
+		t.Fatal("unverified over a host-service container recreated by its unit")
 	}
 }
 
@@ -600,12 +612,12 @@ func TestReadCurrentRejectsMismatchedKey(t *testing.T) {
 }
 
 func TestDiff(t *testing.T) {
-	b := map[string]Container{"a": {1, "x"}, "b": {2, "y"}}
-	if d := diff(b, map[string]Container{"a": {1, "x"}, "b": {2, "y"}}); len(d) != 0 {
-		t.Fatal(d)
+	b := map[string]Container{"a": {1, "x", true}, "b": {2, "y", true}, "s": {5, "q", false}}
+	if d, o := diff(b, map[string]Container{"a": {1, "x", true}, "b": {2, "y", true}, "s": {5, "q", false}}); len(d)+len(o) != 0 {
+		t.Fatal(d, o)
 	}
-	if d := diff(b, map[string]Container{"a": {3, "x"}, "c": {4, "z"}}); len(d) != 3 {
-		t.Fatal(d)
+	if d, o := diff(b, map[string]Container{"a": {3, "x", true}, "c": {4, "z", true}, "s2": {6, "r", false}}); len(d) != 3 || len(o) != 2 {
+		t.Fatal(d, o)
 	}
 }
 

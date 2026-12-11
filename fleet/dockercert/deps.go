@@ -15,10 +15,16 @@ import (
 	"github.com/docker/docker/client"
 )
 
+// ManagedLabel marks a container the controller deployed. Only those must
+// survive a dockerd restart unchanged; host services run as systemd units
+// (cadvisor, fluentd, …) are recreated by their units and only logged.
+const ManagedLabel = "com.computestacks.deployment_id"
+
 // Container is what must survive a dockerd restart unchanged.
 type Container struct {
 	Pid       int
 	StartedAt string
+	Managed   bool
 }
 
 // Docker is the local dockerd as the manager sees it.
@@ -94,7 +100,8 @@ func (d DockerAPI) Running(ctx context.Context) (map[string]Container, error) {
 		if in.State == nil || !in.State.Running {
 			continue
 		}
-		out[c.ID] = Container{Pid: in.State.Pid, StartedAt: in.State.StartedAt}
+		_, managed := c.Labels[ManagedLabel]
+		out[c.ID] = Container{Pid: in.State.Pid, StartedAt: in.State.StartedAt, Managed: managed}
 	}
 	return out, nil
 }

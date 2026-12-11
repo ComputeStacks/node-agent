@@ -564,9 +564,12 @@ func (m *Manager) restart(ctx context.Context, keyPEM []byte, v *validated, log 
 		return
 	}
 
-	verified, diffs := m.verify(ctx, before)
+	verified, diffs, others := m.verify(ctx, before)
 	m.failures = 0
 	m.finish(log, v.leaf, served, restartedAt, verified)
+	if len(others) > 0 {
+		log.Info("containers not deployed by the controller changed across the restart (host services restarted by their own units)", "differences", others)
+	}
 	if verified {
 		log.Info("dockerd restarted with the renewed certificate; all running containers unchanged", "containers", len(before))
 		return
@@ -657,8 +660,10 @@ func (m *Manager) finish(log hclog.Logger, leaf, served *x509.Certificate, resta
 
 // verify compares the running containers with before, a few times so a slow
 // listing settles; any PID or start-time change is permanent and reported.
-func (m *Manager) verify(ctx context.Context, before map[string]Container) (bool, []string) {
-	var diffs []string
+// Only controller-deployed containers decide the result; changes to the
+// others are returned separately for the log.
+func (m *Manager) verify(ctx context.Context, before map[string]Container) (bool, []string, []string) {
+	var diffs, others []string
 	for i := 0; i < m.t.VerifyAttempts; i++ {
 		if i > 0 {
 			time.Sleep(m.t.VerifySpacing)
@@ -670,31 +675,40 @@ func (m *Manager) verify(ctx context.Context, before map[string]Container) (bool
 			diffs = []string{"cannot list containers after the restart: " + err.Error()}
 			continue
 		}
-		if diffs = diff(before, after); len(diffs) == 0 {
-			return true, nil
+		if diffs, others = diff(before, after); len(diffs) == 0 {
+			return true, nil, others
 		}
 	}
-	return false, diffs
+	return false, diffs, others
 }
 
-func diff(before, after map[string]Container) []string {
-	var out []string
+// diff lists the changes between before and after: managed for containers
+// carrying ManagedLabel, others for the rest.
+func diff(before, after map[string]Container) (managed, others []string) {
+	add := func(c Container, msg string) {
+		if c.Managed {
+			managed = append(managed, msg)
+		} else {
+			others = append(others, msg)
+		}
+	}
 	for id, b := range before {
 		a, ok := after[id]
 		switch {
 		case !ok:
-			out = append(out, fmt.Sprintf("%s: no longer running", short(id)))
+			add(b, fmt.Sprintf("%s: no longer running", short(id)))
 		case a != b:
-			out = append(out, fmt.Sprintf("%s: pid %d->%d, started %s->%s", short(id), b.Pid, a.Pid, b.StartedAt, a.StartedAt))
+			add(b, fmt.Sprintf("%s: pid %d->%d, started %s->%s", short(id), b.Pid, a.Pid, b.StartedAt, a.StartedAt))
 		}
 	}
-	for id := range after {
+	for id, a := range after {
 		if _, ok := before[id]; !ok {
-			out = append(out, fmt.Sprintf("%s: started during the restart", short(id)))
+			add(a, fmt.Sprintf("%s: started during the restart", short(id)))
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(managed)
+	sort.Strings(others)
+	return managed, others
 }
 
 func short(id string) string {
