@@ -481,8 +481,19 @@ func TestCalls_AllowList(t *testing.T) {
 		t.Fatalf("maintenance GET: %d %v", r.GetStatus(), r.GetHeaders())
 	}
 
+	// The controller's cross-tenant db read (Agent::Client#get_db) must stay reachable.
+	if err := e.st.CustomerPut(bg, "proj-1", "users", "text/plain", []byte("u")); err != nil {
+		t.Fatalf("seed customer kv: %v", err)
+	}
+	r = s.do(t, &fleetv1.CallRequest{CorrId: "db1", Method: "GET", Path: "/v1/admin/projects/proj-1/db/users"})
+	if r.GetStatus() != http.StatusOK || string(r.GetBody()) != "u" {
+		t.Fatalf("admin db GET: %d %s", r.GetStatus(), r.GetBody())
+	}
+
 	for i, c := range []struct{ method, path string }{
 		{"GET", "/v1/admin/changelog"},
+		{"PUT", "/v1/admin/projects/proj-1/db/users"},
+		{"DELETE", "/v1/admin/projects/proj-1/db/users"},
 		{"POST", "/v1/admin/changelog/ack"},
 		{"GET", "/v1/managed/metadata"},
 		{"GET", "/v1/db/x"},

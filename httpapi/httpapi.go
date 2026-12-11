@@ -250,6 +250,8 @@ func (s *Server) routes() {
 func (s *Server) adminRoutes(reg func(pattern string, h func(http.ResponseWriter, *http.Request, scope))) {
 	// project_id is explicit in the path.
 	reg("PUT /v1/admin/projects/{project_id}/managed/{path...}", s.handleAdminManagedPut)
+	// Called by the controller (Agent::Client#get_db / #all_db); see handleAdminDBGet.
+	reg("GET /v1/admin/projects/{project_id}/db/{path...}", s.handleAdminDBGet)
 
 	reg("PUT /v1/admin/tenants/{project_id}", s.handleAdminTenantPut)
 	reg("DELETE /v1/admin/tenants/{project_id}", s.handleAdminTenantDelete)

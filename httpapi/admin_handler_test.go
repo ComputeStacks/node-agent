@@ -32,6 +32,10 @@ func TestAdminHandler_NoBearerNeeded(t *testing.T) {
 	if rec := serveAdmin(h, "GET", "/v1/admin/maintenance", nil); rec.Code != http.StatusOK {
 		t.Fatalf("maintenance GET: %d", rec.Code)
 	}
+	mustStatus(t, e.do("PUT", "/v1/db/users", "tok-x", []byte("u")), http.StatusOK)
+	if rec := serveAdmin(h, "GET", "/v1/admin/projects/proj-x/db/users", nil); rec.Code != http.StatusOK || rec.Body.String() != "u" {
+		t.Fatalf("admin db GET: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 // The changelog pull channel and customer routes are not on AdminHandler.

@@ -1,5 +1,14 @@
 # Changelog
 
+## v3.8.1
+
+Patch release. **No migrations.**
+
+- [FIX] Restored the admin database read route, `GET /v1/admin/projects/{project_id}/db/{path}`,
+  removed in v3.8.0. The controller still reads project metadata through it, and on v3.8.0 nodes
+  those reads came back empty. It is reachable over the fleet control channel too. The admin
+  database `PUT` and `DELETE` routes stay removed.
+
 ## v3.8.0
 
 Minor release. **No migrations (`control.db` schema unchanged).** New, optional `fleet:` block in

@@ -21,6 +21,7 @@ var allowedCalls = []string{
 	"PUT /v1/admin/tenants/{project_id}",
 	"DELETE /v1/admin/tenants/{project_id}",
 	"PUT /v1/admin/projects/{project_id}/managed/{path...}",
+	"GET /v1/admin/projects/{project_id}/db/{path...}", // controller Agent::Client#get_db / #all_db
 	"POST /v1/admin/tasks",
 	"PUT /v1/admin/nodes/{host}/firewall_rules",
 	"DELETE /v1/admin/nodes/{host}/firewall_rules",

@@ -136,6 +136,30 @@ func (s *Server) handleAdminManagedPut(w http.ResponseWriter, r *http.Request, _
 	w.WriteHeader(http.StatusOK)
 }
 
+// handleAdminDBGet reads customer_kv[path] for any project (the controller's
+// cross-tenant reads).
+//
+// Still called, do not remove: the ComputeStacks controller's
+// Agent::Client#get_db and #all_db read through it, and
+// MetadataServices::LoadWritableService (plus the engines that subclass it to
+// read site metadata such as installed plugins, themes and users) is built on
+// those. The client treats any non-2xx as an empty value, so a missing route
+// fails silently there. It was removed in v3.8.0 and restored in v3.8.1.
+func (s *Server) handleAdminDBGet(w http.ResponseWriter, r *http.Request, _ scope) {
+	projectID := r.PathValue("project_id")
+	path := r.PathValue("path")
+	e, found, err := s.store.CustomerGet(r.Context(), projectID, path)
+	if err != nil {
+		s.storeError(w, err, "admin db get")
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	writeValue(w, e)
+}
+
 // tenantBody is the JSON body of PUT /v1/admin/tenants/{project_id}.
 type tenantBody struct {
 	TokenHash string `json:"token_hash"`

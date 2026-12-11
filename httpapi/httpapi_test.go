@@ -230,6 +230,7 @@ func TestAuth_CustomerOnAdminRoute_403(t *testing.T) {
 		body         []byte
 	}{
 		{"PUT", "/v1/admin/projects/proj-b/managed/metadata", []byte(`{}`)},
+		{"GET", "/v1/admin/projects/proj-b/db/x", nil},
 		{"PUT", "/v1/admin/tenants/proj-b", []byte(`{"token_hash":"deadbeef"}`)},
 		{"DELETE", "/v1/admin/tenants/proj-b", nil},
 	}
@@ -365,6 +366,25 @@ func TestAdmin_PushManagedAndRead(t *testing.T) {
 	}
 }
 
+// TestAdmin_CrossTenantDBRead: admin reads any project's customer_kv, addressed
+// by the explicit project_id in the path. The controller depends on this route
+// (Agent::Client#get_db / #all_db); do not remove it.
+func TestAdmin_CrossTenantDBRead(t *testing.T) {
+	e := newTestEnv(t)
+	e.provisionTenant("proj-a", "tok-a", "active")
+
+	mustStatus(t, e.do("PUT", "/v1/db/users", "tok-a", []byte("A-users")), http.StatusOK)
+	resp := e.do("GET", "/v1/admin/projects/proj-a/db/users", e.adminTok, nil)
+	mustStatus(t, resp, http.StatusOK)
+	if got := string(readBody(t, resp)); got != "A-users" {
+		t.Fatalf("admin cross-tenant read = %q", got)
+	}
+	mustStatus(t, e.do("GET", "/v1/admin/projects/proj-a/db/missing", e.adminTok, nil), http.StatusNotFound)
+
+	// Only the read came back in v3.8.1; admin writes stay removed.
+	mustStatus(t, e.do("PUT", "/v1/admin/projects/proj-a/db/users", e.adminTok, []byte("x")), http.StatusMethodNotAllowed)
+}
+
 func TestAdmin_TenantCreateAndDelete(t *testing.T) {
 	e := newTestEnv(t)
 
@@ -493,6 +513,9 @@ func TestClientError_InvalidProjectID_400(t *testing.T) {
 	e := newTestEnv(t)
 
 	resp := e.do("PUT", "/v1/admin/projects/.bad/managed/metadata", e.adminTok, []byte("{}"))
+	mustStatus(t, resp, http.StatusBadRequest)
+
+	resp = e.do("GET", "/v1/admin/projects/.bad/db/x", e.adminTok, nil)
 	mustStatus(t, resp, http.StatusBadRequest)
 }
 
