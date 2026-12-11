@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## v3.8.2
 
-**No migrations.**
+Patch release. **No migrations.**
 
 - [FEATURE] Container writable-layer size metric. The agent can export
   `cs_container_writable_bytes` and `cs_container_writable_inodes` per container (the files
