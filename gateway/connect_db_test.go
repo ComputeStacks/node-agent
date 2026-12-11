@@ -185,7 +185,9 @@ func TestConnectResumeAfter(t *testing.T) {
 	if err := e.s.pool.QueryRow(context.Background(), `SELECT connected, high_water, ingested_seq FROM fleet_node_streams WHERE node_id = $1`, node).Scan(&connected, &hw, &ing); err != nil {
 		t.Fatal(err)
 	}
-	if !connected || hw != 9 || ing != 5 {
+	// high_water covers only rows in the inbox, never Hello.high_water (the
+	// agent's local maximum): the projector advances its cursor to it.
+	if !connected || hw != 5 || ing != 5 {
 		t.Fatalf("streams row: connected=%v high_water=%d ingested=%d", connected, hw, ing)
 	}
 

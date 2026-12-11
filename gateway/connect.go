@@ -242,7 +242,9 @@ func (s *Server) handleNodeMsg(ctx context.Context, cs *connSession, m *fleetv1.
 	}
 }
 
-// openStream records the stream as connected under this session.
+// openStream records the stream as connected under this session. high_water
+// starts at the inbox maximum, not Hello.high_water: the projector advances
+// the node's cursor to high_water, so it may only cover rows already ingested.
 func (s *Server) openStream(ctx context.Context, cs *connSession, hello *fleetv1.Hello) error {
 	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
@@ -260,7 +262,7 @@ func (s *Server) openStream(ctx context.Context, cs *connSession, hello *fleetv1
 		       disconnected_at = NULL, last_seen_at = EXCLUDED.last_seen_at,
 		       ingested_seq = EXCLUDED.ingested_seq, high_water = EXCLUDED.high_water,
 		       updated_at = EXCLUDED.updated_at`,
-		cs.nodeID, cs.sessionID, cs.instance, hello.GetAgentVersion(), ingested, max(hello.GetHighWater(), ingested))
+		cs.nodeID, cs.sessionID, cs.instance, hello.GetAgentVersion(), ingested, ingested)
 	return err
 }
 
