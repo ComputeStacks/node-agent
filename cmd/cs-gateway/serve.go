@@ -13,8 +13,12 @@ import (
 	"cs-agent/gateway"
 )
 
-// version is set at build time with -ldflags "-X main.version=...".
-var version = "dev"
+// version and commit are set at build time with
+// -ldflags "-X main.version=... -X main.commit=...".
+var (
+	version = "dev"
+	commit  = ""
+)
 
 // gracefulStopCap bounds how long serve waits for RPCs to finish on SIGTERM.
 const gracefulStopCap = 10 * time.Second
@@ -46,7 +50,7 @@ func serveMain(args []string) int {
 
 func serve(ctx context.Context, cfg *gateway.Config, log *slog.Logger) error {
 	startedAt := time.Now()
-	log.Info("cs-gateway starting", "version", version, "config", cfg)
+	log.Info("cs-gateway starting", "version", version, "commit", commit, "config", cfg)
 
 	cas, err := gateway.LoadCAs(cfg.CADir, cfg.CAPassphrase)
 	if err != nil {
