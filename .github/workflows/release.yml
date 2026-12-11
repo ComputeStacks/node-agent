@@ -131,6 +131,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0          # tags, to decide whether this release is the newest
 
       - name: Compute image tags
         id: meta
@@ -141,6 +143,12 @@ jobs:
           # A prerelease (2.0.0-rc1) gets only its exact tag, never a moving major.minor.
           if [[ "$ver" != *-* ]]; then
             tags="${tags},${img}:${ver%.*}"
+            # :latest follows the highest stable release, so a patch to an older
+            # line (3.7.x after 3.8.x) does not move it backwards.
+            newest="$(git tag -l 'v*' | grep -v -e - | sort -V | tail -n1)"
+            if [[ "$newest" == "$GITHUB_REF_NAME" ]]; then
+              tags="${tags},${img}:latest"
+            fi
           fi
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
