@@ -10,6 +10,9 @@ Patch release. **No migrations.**
   container at a time over `metrics.writable_scan_interval` (default `15m`). Off unless
   `metrics.textfile_dir` is set; requires Docker's containerd image store (other storage
   drivers report `cs_container_writable_scan_supported 0`). See the README.
+- [SECURITY] Containers can no longer reach the cloud metadata service at `169.254.169.254`.
+  The agent adds a `REJECT` for that address to `DOCKER-USER`, covering every container
+  network. The node's own access to it is unchanged.
 
 ## v3.8.1
 

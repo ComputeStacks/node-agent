@@ -6,7 +6,8 @@ single native binary, managed by systemd, that:
 * **Backs up volumes** — scheduled [borg](https://www.borgbackup.org/) backups, restores,
   and on-demand backup export to S3 (streamed as a presigned download).
 * **Programs the node firewall** — renders published-port DNAT/forwarding into a native
-  `cs_agent` nftables table (replacing the old iptables shell-out).
+  `cs_agent` nftables table (replacing the old iptables shell-out), and blocks containers
+  from the cloud metadata service at `169.254.169.254`.
 * **Serves customer metadata** — an HTTP API on `:8500` that returns per-project metadata
   from an **embedded SQLite** store (replacing Consul KV for the `/db/` space; no
   value-size cap).
